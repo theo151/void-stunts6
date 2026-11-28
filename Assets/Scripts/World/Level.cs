@@ -4,9 +4,9 @@ using UnityEngine;
 namespace VoidStunts
 {
     public class Ring { public Vector3 c, n; public float r; public bool active = true; public float cool, flash, side = float.NaN; public Transform t; public Material led; }
-    public class Pad { public Vector3 c, d; public float w = 6, l = 11, v = 30, cool; public MeshRenderer mr; public float ok = 1; public Vector3? target; public float apex = 8; }
+    public class Pad { public Vector3 c, d; public float w = 6, l = 11, v = 30, cool, fired; public MeshRenderer mr; public float ok = 1; public Vector3? target; public float apex = 8; public bool locked; }
     /// <summary>A courier stop: where a client lives or a parcel waits. 'how' tells the player how to get there.</summary>
-    public class CourierSpot { public string name, how; public Vector3 pos; public float radius = 9; public bool garage; }
+    public class CourierSpot { public string name, how; public Vector3 pos; public float radius = 9; public bool garage; public Vector3? approach; }
     public class AirInfo { public float t, pitch, yaw, roll, maxY; public Vector3 start; public bool crashed; public int rings; }
 
     /// <summary>Everything a level hands to the game: geometry kit, vegetation, rings, pads, spawn, goals.</summary>
@@ -18,17 +18,18 @@ namespace VoidStunts
         public System.Random rng;
         public float R() => (float)rng.NextDouble();
         public float R(float a, float b) => Mathf.Lerp(a, b, (float)rng.NextDouble());
-        static Texture2D chevron;
         static readonly Dictionary<string, Material> signMats = new();
 
         public void AddRing(Vector3 c, Vector3 n, float r = 5)
         {
+            // a slim graphite hoop with one hairline of warm light inside it and four small ember ticks: a gate, not a toy
             var ring = new Ring { c = c, n = n.normalized, r = r };
             var go = new GameObject("Ring"); go.transform.SetParent(root, false); go.transform.position = c; go.transform.rotation = Quaternion.FromToRotation(Vector3.forward, ring.n); go.transform.localScale = Vector3.one * r;
-            Geo.Obj("Torus", go.transform, Geo.Torus(1, .07f, 14, 96), Lib.Steel, Vector3.zero);
-            ring.led = new Material(Lib.LedVolt);
-            var arc = Geo.Torus(1, .028f, 6, 12, Mathf.PI * 2 / 8 * .72f);
-            for (int i = 0; i < 8; i++) foreach (var z in new[] { .07f, -.07f }) Geo.Obj("Arc", go.transform, arc, ring.led, new Vector3(0, 0, z), new Vector3(0, 0, i / 8f * Mathf.PI * 2), false);
+            float tube = Mathf.Clamp(.16f / r, .018f, .035f);
+            Geo.Obj("Hoop", go.transform, Geo.Torus(1, tube, 10, 96), Lib.Dark, Vector3.zero);
+            ring.led = new Material(Lib.LedWarm) { name = "RingLight" }; ring.led.SetFloat("_FarDim", .4f);
+            Geo.Obj("Line", go.transform, Geo.Torus(1 - tube * 1.6f, tube * .22f, 4, 128), ring.led, Vector3.zero, default, false);
+            for (int i = 0; i < 4; i++) { float a = i * Mathf.PI / 2 + Mathf.PI / 4; Geo.Obj("Tick", go.transform, Geo.Box(tube * 1.2f, .09f, tube * 3.2f), ring.led, new Vector3(Mathf.Cos(a), Mathf.Sin(a), 0) * (1 + tube * 2.2f), new Vector3(0, 0, a - Mathf.PI / 2), false); }
             ring.t = go.transform; rings.Add(ring);
         }
 
@@ -62,32 +63,29 @@ namespace VoidStunts
             if (vines) foreach (var sd in new[] { -1f, 1f }) if (R() < .75f) veg.AddCurtain(rng.Next(2) == 0 ? 3 : 0, centre + Vector3.up * (h / 2 + .6f) + r * sd * (width / 2 - R(0, 3)) + facing * .7f, Mathf.Atan2(facing.x, facing.z) * Mathf.Rad2Deg, R(.6f, .9f));
         }
 
+        static Material inlayStrip, inlayLaunch;
+        /// <summary>A speed strip: hairlines of warm light inlaid flush in the road inside a slim steel frame.</summary>
         public void AddPad(Vector3 c, Vector3 dir, float v = 30)
         {
             var pad = new Pad { c = c, d = new Vector3(dir.x, 0, dir.z).normalized, v = v };
-            if (chevron == null)
-            {
-                chevron = new Texture2D(64, 128, TextureFormat.RGBA32, true) { wrapMode = TextureWrapMode.Repeat };
-                var px = new Color32[64 * 128];
-                for (int y = 0; y < 128; y++) for (int x = 0; x < 64; x++)
-                {
-                    float u = x / 63f, v2 = y / 127f, ax = Mathf.Abs(u - .5f), vv = Mathf.Repeat(v2 * 3, 1);
-                    bool chev = Mathf.Abs(vv - .5f + ax * .9f - .2f) < .07f && ax < .38f, edge = ax > .46f;
-                    byte k = (byte)(chev ? 255 : edge ? 150 : 14); px[y * 64 + x] = new Color32(k, k, k, 255);
-                }
-                chevron.SetPixels32(px); chevron.Apply(true);
-            }
-            var m = new Material(Lib.LedVolt); m.SetTexture("_BaseMap", chevron); m.SetFloat("_Intensity", 2.4f);
-            var go = Geo.Obj("Pad", root, QuadMesh(pad.w, pad.l), m, c + Vector3.up * .04f, default, false);
+            var m = new Material(Lib.Inlay) { name = "SpeedStrip" }; m.SetColor("_BaseColor", new Color(1f, .78f, .55f)); m.SetFloat("_Mode", 0); m.SetFloat("_Intensity", 1.6f);
+            var go = Geo.Obj("Pad", root, QuadMesh(pad.w, pad.l), m, c + Vector3.up * .035f, default, false);
             go.transform.rotation = Quaternion.LookRotation(pad.d, Vector3.up);
+            var r = Vector3.Cross(Vector3.up, pad.d);
+            foreach (var sd in new[] { -1f, 1f }) kit.Box(c + r * sd * (pad.w / 2 + .12f) + Vector3.up * .02f, new Vector3(.08f, .03f, pad.l / 2 + .2f), Quaternion.LookRotation(pad.d), Lib.Steel, Lib.Steel);
+            foreach (var sd in new[] { -1f, 1f }) kit.Box(c + pad.d * sd * (pad.l / 2 + .12f) + Vector3.up * .02f, new Vector3(pad.w / 2 + .2f, .03f, .08f), Quaternion.LookRotation(pad.d), Lib.Steel, Lib.Steel);
             pad.mr = go.GetComponent<MeshRenderer>(); pads.Add(pad);
         }
         /// <summary>A sky-launch pad: fires the car on a ballistic arc that lands on <paramref name="target"/> (peaking <paramref name="apex"/> m above the higher end).</summary>
         public void AddLaunch(Vector3 c, Vector3 target, float apex = 8)
         {
-            var d = target - c; d.y = 0; AddPad(c, d, 0); var p = pads[^1]; p.target = target; p.apex = apex; p.w = 8; p.l = 8;
-            p.mr.sharedMaterial.SetColor("_BaseColor", new Color(1f, .45f, .75f)); p.mr.sharedMaterial.SetFloat("_Intensity", 3f);
-            p.mr.transform.localScale = new Vector3(8 / 6f, 1, 8 / 11f);
+            var d = target - c; d.y = 0; var pad = new Pad { c = c, d = d.normalized, v = 0, target = target, apex = apex, w = 8, l = 8 };
+            var m = new Material(Lib.Inlay) { name = "LaunchPad" }; m.SetColor("_BaseColor", new Color(1f, .5f, .72f)); m.SetFloat("_Mode", 1); m.SetFloat("_Intensity", 1.8f);
+            var go = Geo.Obj("Launch", root, QuadMesh(9, 9), m, c + Vector3.up * .035f, default, false);
+            go.transform.rotation = Quaternion.LookRotation(pad.d, Vector3.up);
+            var ring = new List<Vector3>(); for (int i = 0; i <= 48; i++) { float a = i / 48f * Mathf.PI * 2; ring.Add(c + new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a)) * 4.75f + Vector3.up * .04f); }
+            kit.Tube(ring, .07f, 6, Lib.Steel);
+            pad.mr = go.GetComponent<MeshRenderer>(); pads.Add(pad);
         }
         static Mesh QuadMesh(float w, float l)
         {
@@ -166,6 +164,8 @@ namespace VoidStunts
         /// <summary>Courier career levels list their stops (spot 0 is the garage).</summary>
         public virtual List<CourierSpot> Spots => null;
         public bool IsCourier => Spots != null;
+        /// <summary>Sidewalk loops for pedestrians and kerbside fares (null = no people).</summary>
+        public virtual List<List<Vector3>> Walkways => null;
         public abstract (string id, string text)[] Goals { get; }
         public virtual bool Gap(AirInfo a, Vector3 landPos) => false;
         /// <summary>A named landing (e.g. a race shortcut): returns a goal id or null.</summary>

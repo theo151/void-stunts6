@@ -170,7 +170,9 @@ Shader "VoidStunts/Looks"
             }
 
             // how much of each look shows: paintings and pixels in full (they protect the car themselves), graphite a touch softer
-            float lookAmt(float m) { return m < .5 ? .6 : (m > 4.5 && m < 5.5) ? .8 : 1.; }
+            // how much of each look shows: STUDIO is the clean render; every painted or pixel look is a glaze over it at the player's
+            // strength (SUBTLE .25 · CLASSIC .4, the v0.14 balance · RICH .6), never the full effect
+            float lookAmt(float m) { float a = _VS_LookAmt > 0. ? _VS_LookAmt : .4; return m < .5 ? .6 : a; }
 
             half4 Frag(Varyings input) : SV_Target
             {

@@ -28,6 +28,11 @@ namespace VoidStunts
         RectTransform bank, toastBox, coachBox, countBox, fuelFill; CanvasGroup bankG, toastG, countG, coachG; Image bankBg;
         float bankT, toastT, countT0 = -1; string countS = "";
         readonly List<Image> thumbDots = new();
+        // v0.17: minimap, dialogue card, one-thumb ring, garage
+        public MiniMapUI minimap; RectTransform sayBox; CanvasGroup sayG; RawImage sayFace; Text sayName, sayRole, sayText; string sayFull = ""; float sayT, sayDur, sayAge;
+        RectTransform oneRing; Image oneRingImg, oneDot, oneCharge; Sprite ringGround, ringAir; Text oneHint;
+        int garageTab; CarStyle edit; Vector2 garageScroll = new(0, 1);
+        RectTransform fareTag; Text fareTagT;
         // pause / end
         Text endHead, pauseGoals, endScore, endBest, endStats, endGoals; Text loadingT; 
 
@@ -141,14 +146,9 @@ namespace VoidStunts
         {
             if (sheet) Destroy(sheet.gameObject);
             if (sheetKind < 0) return;
+            if (sheetKind == 0) { BuildGarage(); return; }
             var items = new List<(string label, string tag, bool on, System.Action act)>(); string head = ""; string hint = "";
-            if (sheetKind == 0)
-            {
-                head = "GARAGE";
-                for (int i = 0; i < CarVisual.LIVERIES.Length; i++) { int k = i; items.Add((CarVisual.LIVERIES[i].name, "LIVERY", Settings.livery == i, () => { Settings.livery = k; game.visual.ApplyLivery(k); })); }
-                for (int i = 0; i < CarVisual.PLUMES.Length; i++) { int k = i; items.Add((CarVisual.PLUMES[i].name, "PLUME", Settings.plume == i, () => { Settings.plume = k; game.visual.ApplyPlume(k); game.PreviewBoost(); })); }
-            }
-            else if (sheetKind == 1)
+            if (sheetKind == 1)
             {
                 head = "LOOKS"; hint = "TAP TO USE  ·  TAP AGAIN TO STAR  ·  STARRED LOOKS JOIN THE MOMENTUM LADDER";
                 for (int i = 0; i < Looks.NAMES.Length; i++)
@@ -171,6 +171,8 @@ namespace VoidStunts
             else
             {
                 head = "SETTINGS";
+                items.Add(("CONTROLS", Settings.oneThumb ? "ONE THUMB · FLOW" : "TWO THUMBS", Settings.oneThumb, () => { Settings.oneThumb = !Settings.oneThumb; game.input.oneThumb = Settings.oneThumb; }));
+                items.Add(("LOOK STRENGTH", Settings.STRENGTH[Settings.lookStrength], false, () => { Settings.lookStrength = (Settings.lookStrength + 1) % 3; Settings.ApplyLookStrength(); }));
                 string[] qd = { "SMOOTHEST", "DEFAULT", "SHARPEST" };
                 for (int i = 0; i < 3; i++) { int k = i; items.Add((Settings.QUALITY[i], qd[i], Settings.quality == i, () => { Settings.quality = k; Settings.ApplyQuality(game.veg); })); }
                 items.Add(("120 HZ", Settings.hz120 ? "ON" : "OFF", Settings.hz120, () => { Settings.hz120 = !Settings.hz120; Settings.ApplyQuality(game.veg); }));
@@ -224,8 +226,8 @@ namespace VoidStunts
             var fb = At("Fuel", hud, new Vector2(.5f, 1), new Vector2(.5f, 1), new Vector2(0, -46), new Vector2(96, 3)); var fbi = fb.gameObject.AddComponent<Image>(); fbi.color = new Color(1, 1, 1, .22f); fbi.raycastTarget = false;
             deltaT = T(hud, "", 11, White, TextAnchor.UpperCenter, UIKit.MonoBold); Corner(deltaT.rectTransform, new Vector2(.5f, 1), new Vector2(0, -54), new Vector2(160, 16)); deltaT.rectTransform.pivot = new Vector2(.5f, 1); Shade(deltaT);
             // courier: JOBS / SHOP buttons beside pause, and a two-line job status under the capsule
-            jobBtn = Btn(hud, "JOBS", Ink, White, 9, () => game.OpenCourier(0), UIKit.MonoBold); Corner((RectTransform)jobBtn.transform, new Vector2(1, 1), new Vector2(-58, -10), new Vector2(62, 38));
-            shopBtn = Btn(hud, "SHOP", Volt, Ink, 9, () => game.OpenCourier(1), UIKit.MonoBold); Corner((RectTransform)shopBtn.transform, new Vector2(1, 1), new Vector2(-126, -10), new Vector2(62, 38));
+            jobBtn = Btn(hud, "JOURNAL", Ink, White, 9, () => game.OpenCourier(0), UIKit.MonoBold); Corner((RectTransform)jobBtn.transform, new Vector2(1, 1), new Vector2(-58, -10), new Vector2(74, 38));
+            shopBtn = Btn(hud, "SHOP", Volt, Ink, 9, () => game.OpenCourier(1), UIKit.MonoBold); Corner((RectTransform)shopBtn.transform, new Vector2(1, 1), new Vector2(-138, -10), new Vector2(62, 38));
             jobT = T(hud, "", 9, White, TextAnchor.UpperCenter, UIKit.MonoBold); jobT.horizontalOverflow = HorizontalWrapMode.Wrap; jobT.lineSpacing = 1.2f;
             Corner(jobT.rectTransform, new Vector2(.5f, 1), new Vector2(0, -76), new Vector2(330, 34)); jobT.rectTransform.pivot = new Vector2(.5f, 1); Shade(jobT);
             fuelFill = R("Fill", fb); var ffi = fuelFill.gameObject.AddComponent<Image>(); ffi.color = Volt; ffi.raycastTarget = false;
@@ -247,7 +249,68 @@ namespace VoidStunts
             coachT = T(coachBox, "", 9, White, TextAnchor.MiddleCenter, UIKit.MonoBold); Stretch(coachT.rectTransform, 14, 0, 14, 0); coachBox.gameObject.SetActive(false);
             for (int i = 0; i < 4; i++) { var r = At("Thumb", hud, Vector2.zero, new Vector2(.5f, .5f), Vector2.zero, i % 2 == 0 ? new Vector2(6, 6) : new Vector2(12, 12)); var d = r.gameObject.AddComponent<Image>(); d.color = new Color(1, 1, 1, i % 2 == 0 ? .35f : .75f); d.raycastTarget = false; thumbDots.Add(d); d.enabled = false; }
             PlaceBank();
+            BuildHud17();
             hud.gameObject.SetActive(false);
+        }
+
+        // ================================================================ v0.17 HUD parts
+        void BuildHud17()
+        {
+            minimap = MiniMapUI.Make(hud); minimap.gameObject.SetActive(false);
+            // the dialogue card: portrait, name, role, the line typed out — never blocks a touch
+            sayBox = At("Say", hud, new Vector2(0, 1), new Vector2(0, 1), new Vector2(14, -92), new Vector2(318, 72)); var sb = Fill(sayBox, new Color(.06f, .062f, .068f, .7f)); sb.raycastTarget = false;
+            sayG = sayBox.gameObject.AddComponent<CanvasGroup>(); sayG.blocksRaycasts = false; sayG.interactable = false;
+            var fr = At("Face", sayBox, new Vector2(0, .5f), new Vector2(0, .5f), new Vector2(8, 0), new Vector2(56, 56)); sayFace = fr.gameObject.AddComponent<RawImage>(); sayFace.raycastTarget = false;
+            sayName = T(sayBox, "", 10, White, TextAnchor.UpperLeft, UIKit.Wide); TopStrip(sayName.rectTransform, 8, 14, 74, 10);
+            sayRole = T(sayBox, "", 7, new Color(1f, .78f, .88f, .85f), TextAnchor.UpperLeft, UIKit.MonoBold); TopStrip(sayRole.rectTransform, 23, 10, 75, 10);
+            sayText = T(sayBox, "", 9, White, TextAnchor.UpperLeft); sayText.horizontalOverflow = HorizontalWrapMode.Wrap; sayText.lineSpacing = 1.1f; TopStrip(sayText.rectTransform, 36, 34, 75, 10);
+            sayBox.gameObject.SetActive(false);
+            // one-thumb ring: drawn at the thumb's anchor; the zones are marked on it (rocket up, brake/drift down)
+            ringGround = RingSprite(false); ringAir = RingSprite(true);
+            oneRing = At("OneRing", hud, Vector2.zero, new Vector2(.5f, .5f), Vector2.zero, new Vector2(124, 124)); oneRingImg = oneRing.gameObject.AddComponent<Image>(); oneRingImg.sprite = ringGround; oneRingImg.raycastTarget = false; oneRingImg.color = new Color(1, 1, 1, .85f);
+            var ch = At("Charge", oneRing, new Vector2(.5f, .5f), new Vector2(.5f, .5f), Vector2.zero, new Vector2(138, 138)); oneCharge = ch.gameObject.AddComponent<Image>(); oneCharge.sprite = UIKit.RingSprite; oneCharge.type = Image.Type.Filled; oneCharge.fillMethod = Image.FillMethod.Radial360; oneCharge.fillOrigin = 2; oneCharge.color = new Color(1f, .55f, .7f, .9f); oneCharge.raycastTarget = false; oneCharge.fillAmount = 0;
+            var dt = At("Dot", hud, Vector2.zero, new Vector2(.5f, .5f), Vector2.zero, new Vector2(22, 22)); oneDot = dt.gameObject.AddComponent<Image>(); oneDot.sprite = UIKit.DotSprite; oneDot.color = new Color(.97f, .96f, .93f, .9f); oneDot.raycastTarget = false;
+            oneHint = T(oneRing, "", 7, new Color(1, 1, 1, .7f), TextAnchor.UpperCenter, UIKit.MonoBold); var oh = oneHint.rectTransform; oh.anchorMin = oh.anchorMax = new Vector2(.5f, 0); oh.pivot = new Vector2(.5f, 1); oh.sizeDelta = new Vector2(200, 12); oh.anchoredPosition = new Vector2(0, -6);
+            oneRing.gameObject.SetActive(false); oneDot.gameObject.SetActive(false);
+            // a floating name tag over the nearest named character waiting at the kerb
+            fareTag = At("FareTag", hud, Vector2.zero, new Vector2(.5f, 0), Vector2.zero, new Vector2(160, 18)); Fill(fareTag, new Color(.06f, .062f, .068f, .62f)).raycastTarget = false;
+            fareTagT = T(fareTag, "", 8, White, TextAnchor.MiddleCenter, UIKit.MonoBold); Stretch(fareTagT.rectTransform, 6, 0, 6, 0); fareTag.gameObject.SetActive(false);
+        }
+        /// <summary>The one-thumb ring: a fine circle with a volt arc at the top (rocket) and a rose arc at the bottom (brake · drift); in the air, four small chevrons.</summary>
+        static Sprite RingSprite(bool air)
+        {
+            int S = 128; var t = new Texture2D(S, S, TextureFormat.RGBA32, false) { filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp }; var px = new Color32[S * S];
+            for (int y = 0; y < S; y++) for (int x = 0; x < S; x++)
+            {
+                float u = (x + .5f) / S * 2 - 1, v = (y + .5f) / S * 2 - 1, r = Mathf.Sqrt(u * u + v * v), a = Mathf.Atan2(v, u) * Mathf.Rad2Deg; Color c = new(1, 1, 1, 0);
+                float line = Mathf.Clamp01(1 - Mathf.Abs(r - .9f) * S * .5f / 1.1f);
+                if (!air)
+                {
+                    c = new Color(1, 1, 1, line * .35f);
+                    float arc = Mathf.Clamp01(1 - Mathf.Abs(r - .9f) * S * .5f / 2.4f);
+                    if (a > 58 && a < 122) c = new Color(.83f, 1f, .1f, arc * .9f);
+                    if (a < -40 && a > -140) c = new Color(1f, .5f, .68f, arc * .85f);
+                    if (Mathf.Abs(Mathf.Abs(a) - 0) < 3 || Mathf.Abs(Mathf.Abs(a) - 180) < 3) c.a = Mathf.Max(c.a, Mathf.Clamp01(1 - Mathf.Abs(r - .82f) * 20) * .6f);
+                }
+                else
+                {
+                    bool dash = Mathf.Repeat(a + 360, 15) < 7; c = new Color(.7f, 1f, .92f, dash ? line * .5f : 0);
+                    for (int k = 0; k < 4; k++)
+                    {
+                        float ca = k * 90 * Mathf.Deg2Rad; var d = new Vector2(Mathf.Cos(ca), Mathf.Sin(ca)); var q = new Vector2(u, v);
+                        float along = Vector2.Dot(q, d) - .72f, side = Mathf.Abs(Vector2.Dot(q, new Vector2(-d.y, d.x)));
+                        if (along > -.08f && along < .02f && side < .12f + along) c = new Color(.7f, 1f, .92f, .85f);
+                    }
+                }
+                px[y * S + x] = c;
+            }
+            t.SetPixels32(px); t.Apply(false, true); return Sprite.Create(t, new Rect(0, 0, S, S), new Vector2(.5f, .5f), 100);
+        }
+        /// <summary>A passenger (or the mechanic) speaks: portrait, name, the line typed out, then it fades.</summary>
+        public void Say(string name, string role, PersonLook look, string text, float secs = 4)
+        {
+            if (sayBox == null) return; sayFace.texture = Portrait.For(look); sayName.text = name; sayRole.text = role; sayFull = text; sayText.text = ""; sayAge = 0; sayDur = Mathf.Max(secs, text.Length / 22f + 1.5f); sayT = sayDur;
+            sayBox.gameObject.SetActive(true); sayBox.SetAsLastSibling(); sayG.alpha = 0;
         }
         static void Corner(RectTransform r, Vector2 a, Vector2 pos, Vector2 size) { r.anchorMin = r.anchorMax = a; r.pivot = a; r.sizeDelta = size; r.anchoredPosition = pos; }
         static void Shade(Text t) { var s = t.gameObject.AddComponent<Shadow>(); s.effectColor = new Color(0, 0, 0, .35f); s.effectDistance = new Vector2(0, -1); }
@@ -345,56 +408,173 @@ namespace VoidStunts
             sb.Append("BEST LAP EVER   ").Append(TimeTrial.Fmt(r.bestLap));
             endStats.text = sb.ToString(); endGoals.text = GoalList(s);
         }
-        // ================================================================ courier panels
+        // ================================================================ scrolling content
+        static RectTransform Scroller(RectTransform card, float top, float bottom, float contentH, ref ScrollRect sr)
+        {
+            var vp = R("Viewport", card); vp.anchorMin = Vector2.zero; vp.anchorMax = Vector2.one; vp.offsetMin = new Vector2(0, bottom); vp.offsetMax = new Vector2(0, -top);
+            vp.gameObject.AddComponent<RectMask2D>(); var hit = vp.gameObject.AddComponent<Image>(); hit.color = new Color(0, 0, 0, 0);
+            var content = R("Content", vp); content.anchorMin = new Vector2(0, 1); content.anchorMax = new Vector2(1, 1); content.pivot = new Vector2(.5f, 1); content.sizeDelta = new Vector2(0, contentH); content.anchoredPosition = Vector2.zero;
+            sr = vp.gameObject.AddComponent<ScrollRect>(); sr.content = content; sr.viewport = vp; sr.horizontal = false; sr.movementType = ScrollRect.MovementType.Clamped; sr.scrollSensitivity = 18; sr.inertia = true; sr.decelerationRate = .12f;
+            return content;
+        }
+
+        // ================================================================ courier panels: JOURNAL (0) and the VINE YARD shop (1)
         public void ShowCourier(int kind)
         {
             if (courierPanel) Destroy(courierPanel.gameObject); courierPanel = null; if (kind < 0) { courierMsg = ""; return; }
             var cr = game.courier; if (cr == null) return;
-            float w = portrait ? 340 : 440, h = kind == 0 ? 400 : 420;
+            float w = portrait ? 340 : 460, h = portrait ? 470 : 330;
             courierPanel = Modal("Courier", w, h, out var c);
-            var head = T(c, kind == 0 ? "JOBS" : "THE VINE YARD", 16, Ink, TextAnchor.UpperLeft, UIKit.Wide); TopStrip(head.rectTransform, 18, 22, 20, 90);
-            var sub = T(c, "TIER " + cr.Tier + " · REP " + cr.rep + (cr.Tier < 5 ? "/" + cr.NextTierAt : "") + " · ₵ " + cr.credits.ToString("N0") + " · " + cr.delivered + " DELIVERED", 8, Ink60, TextAnchor.UpperLeft, UIKit.MonoBold); TopStrip(sub.rectTransform, 46, 12, 20, 20);
+            var head = T(c, kind == 0 ? "JOURNAL" : "THE VINE YARD", 16, Ink, TextAnchor.UpperLeft, UIKit.Wide); TopStrip(head.rectTransform, 18, 22, 20, 90);
+            var sub = T(c, "TIER " + cr.Tier + " · REP " + cr.rep + (cr.Tier < 5 ? "/" + cr.NextTierAt : "") + " · ₵ " + cr.credits.ToString("N0") + " · " + cr.delivered + " FARES" + (cr.streak > 1 ? " · STREAK ×" + cr.streak : ""), 8, Ink60, TextAnchor.UpperLeft, UIKit.MonoBold); TopStrip(sub.rectTransform, 46, 12, 20, 20);
             var close = Btn(c, "CLOSE", Ink, White, 10, game.CloseCourier); Corner((RectTransform)close.transform, new Vector2(1, 1), new Vector2(-14, -14), new Vector2(76, 32));
-            float y = 70;
-            void Block(string a, string b, string d, string btn, bool primary, System.Action act, float bh = 70)
-            {
-                var r = R("Row", c); TopStrip(r, y, bh - 6, 14, 14); Fill(r, Field);
-                var t1 = T(r, a, 11, Ink, TextAnchor.UpperLeft, UIKit.Wide); TopStrip(t1.rectTransform, 8, 14, 12, 92);
-                var t2 = T(r, b, 8, Ink, TextAnchor.UpperLeft, UIKit.MonoBold); t2.horizontalOverflow = HorizontalWrapMode.Wrap; TopStrip(t2.rectTransform, 26, 12, 12, 92);
-                var t3 = T(r, d, 8, Ink60, TextAnchor.UpperLeft); t3.horizontalOverflow = HorizontalWrapMode.Wrap; TopStrip(t3.rectTransform, 40, 24, 12, 92);
-                if (btn != null) { var bb = Btn(r, btn, primary ? Ink : PaperC, primary ? White : Ink, 9, act, UIKit.MonoBold); Corner((RectTransform)bb.transform, new Vector2(1, .5f), new Vector2(-10, 0), new Vector2(76, 34)); }
-                y += bh;
-            }
+            ScrollRect sr = null;
             if (kind == 0)
             {
-                if (cr.job != null)
+                var cast = Cast.CAST; float rowH = 58;
+                var content = Scroller(c, 66, 12, cast.Length * rowH + 40, ref sr); float y = 4;
+                var intro = T(content, "PEOPLE OF THE LANTERN QUARTER · A STAR ON YOUR MAP MEANS SOMEONE'S STORY CONTINUES", 7, Ink60, TextAnchor.UpperLeft, UIKit.MonoBold); intro.horizontalOverflow = HorizontalWrapMode.Wrap; TopStrip(intro.rectTransform, y, 22, 16, 16); y += 26;
+                foreach (var who in cast)
                 {
-                    var j = cr.job;
-                    Block(j.client.name, j.cargo.name + " · " + j.cargo.quirk, (cr.carrying ? "DELIVER TO " : "PICK UP AT ") + cr.Target.name + (j.needs.Length > 0 ? " · " + j.needs : ""), "DROP JOB", false, () => { cr.Abandon(); ShowCourier(0); });
-                    var note = T(c, "ONE JOB AT A TIME. DROPPING IT COSTS 1 REP.", 8, Ink60, TextAnchor.UpperLeft); TopStrip(note.rectTransform, y + 4, 12, 20, 20);
-                }
-                else
-                {
-                    foreach (var j in cr.board)
-                    {
-                        var jj = j; string from = game.ctxSpots[j.from].name, to = game.ctxSpots[j.to].name;
-                        Block(j.client.name + "  ₵ " + j.pay.ToString("N0"), j.cargo.name + " · " + j.cargo.quirk,
-                            from + " → " + to + " · " + (j.dist / 1000f).ToString("0.0") + " KM · " + Mathf.RoundToInt(j.limit) + " S" + (j.needs.Length > 0 ? " · " + j.needs : ""), "TAKE", true, () => { cr.Accept(jj); game.CloseCourier(); }, 78);
-                    }
-                    Row(c, cr.credits >= 20 ? "NEW JOBS · ₵ 20" : "NEW JOBS · NOT ENOUGH ₵", false, 14, 38, () => { if (cr.credits >= 20) { cr.credits -= 20; cr.Refresh(); ShowCourier(0); } });
+                    int chn = cr.Chapter(who.id); var r = R("Row", content); TopStrip(r, y, rowH - 6, 12, 12); Fill(r, Field);
+                    var face = At("Face", r, new Vector2(0, .5f), new Vector2(0, .5f), new Vector2(6, 0), new Vector2(42, 42)).gameObject.AddComponent<RawImage>(); face.texture = Portrait.For(who.look); face.raycastTarget = false;
+                    var n1 = T(r, who.name, 10, Ink, TextAnchor.UpperLeft, UIKit.Wide); TopStrip(n1.rectTransform, 7, 14, 58, 10);
+                    var n2 = T(r, who.role, 7, Ink60, TextAnchor.UpperLeft, UIKit.MonoBold); TopStrip(n2.rectTransform, 22, 10, 58, 10);
+                    string st = chn >= 3 ? "★★★ STORY COMPLETE" : chn + 1 > cr.Tier ? "CHAPTER " + (chn + 1) + " · OPENS AT TIER " + (chn + 1) : "CHAPTER " + (chn + 1) + "/3 · " + who.ch[chn].title + " · LOOK FOR THE ★";
+                    var n3 = T(r, st, 8, chn >= 3 ? Ink : chn + 1 > cr.Tier ? Ink35 : Ink, TextAnchor.UpperLeft, UIKit.MonoBold); TopStrip(n3.rectTransform, 34, 12, 58, 10);
+                    for (int k = 0; k < 3; k++) { var dot = At("Pip", r, new Vector2(1, 1), new Vector2(1, 1), new Vector2(-12 - k * 10, -9), new Vector2(6, 6)).gameObject.AddComponent<Image>(); dot.sprite = UIKit.DotSprite; dot.color = k < chn ? Ink : Ink10; dot.raycastTarget = false; }
+                    y += rowH;
                 }
             }
             else
             {
+                var content = Scroller(c, 66, 12, CourierMode.UPGRADES.Length * 58 + 30, ref sr); float y = 4;
                 foreach (var u in CourierMode.UPGRADES)
                 {
                     var uu = u; int lv = cr.Level(u.id); bool max = lv >= u.cost.Length;
-                    Block(u.name + (u.cost.Length > 1 ? "  " + lv + "/" + u.cost.Length : lv > 0 ? "  OWNED" : ""), u.what, max ? "FULLY UPGRADED" : "NEXT · ₵ " + u.cost[lv].ToString("N0"),
-                        max ? null : "BUY", cr.credits >= (max ? 0 : u.cost[lv]), () => { courierMsg = cr.Buy(uu.id) ?? "INSTALLED · " + uu.name; ShowCourier(1); }, 54);
+                    var r = R("Row", content); TopStrip(r, y, 52, 12, 12); Fill(r, Field);
+                    var t1 = T(r, u.name + (u.cost.Length > 1 ? "  " + lv + "/" + u.cost.Length : lv > 0 ? "  OWNED" : ""), 10, Ink, TextAnchor.UpperLeft, UIKit.Wide); TopStrip(t1.rectTransform, 8, 14, 12, 96);
+                    var t2 = T(r, u.what, 7, Ink60, TextAnchor.UpperLeft, UIKit.MonoBold); t2.horizontalOverflow = HorizontalWrapMode.Wrap; TopStrip(t2.rectTransform, 24, 12, 12, 96);
+                    var t3 = T(r, max ? "FULLY UPGRADED" : "₵ " + u.cost[lv].ToString("N0"), 8, Ink, TextAnchor.UpperLeft, UIKit.MonoBold); TopStrip(t3.rectTransform, 36, 12, 12, 96);
+                    if (!max) { var bb = Btn(r, "BUY", cr.credits >= u.cost[lv] ? Ink : PaperC, cr.credits >= u.cost[lv] ? White : Ink35, 9, () => { courierMsg = cr.Buy(uu.id) ?? "INSTALLED · " + uu.name; ShowCourier(1); }, UIKit.MonoBold); Corner((RectTransform)bb.transform, new Vector2(1, .5f), new Vector2(-8, 0), new Vector2(72, 34)); }
+                    y += 58;
                 }
-                if (courierMsg.Length > 0) { var m = T(c, courierMsg, 9, Ink, TextAnchor.UpperLeft, UIKit.MonoBold); TopStrip(m.rectTransform, y + 2, 14, 20, 20); }
+                if (courierMsg.Length > 0) { var m = T(content, courierMsg, 9, Ink, TextAnchor.UpperLeft, UIKit.MonoBold); TopStrip(m.rectTransform, y + 2, 14, 20, 20); }
             }
             courierPanel.SetAsLastSibling();
+        }
+
+        // ================================================================ GARAGE
+        static readonly string[] GTABS = { "SHAPE", "WHEELS", "ADD-ONS", "PAINT", "LIGHTS", "LOOKS" };
+        void BuildGarage()
+        {
+            edit ??= game.visual.style.Copy();
+            sheet = R("Sheet", safe);
+            var dim = R("Dim", sheet); dim.gameObject.AddComponent<Image>().color = new Color(0, 0, 0, .08f); dim.gameObject.AddComponent<Button>().onClick.AddListener(CloseSheet);
+            var card = R("Card", sheet); Fill(card, PaperC);
+            float W = portrait ? safe.rect.width - 20 : 392, H = portrait ? Mathf.Min(400, safe.rect.height * .56f) : 0;
+            if (portrait) { card.anchorMin = new Vector2(0, 0); card.anchorMax = new Vector2(1, 0); card.pivot = new Vector2(.5f, 0); card.offsetMin = new Vector2(10, 10); card.offsetMax = new Vector2(-10, 10 + H); }
+            else { card.anchorMin = new Vector2(1, 0); card.anchorMax = new Vector2(1, 1); card.pivot = new Vector2(1, .5f); card.offsetMin = new Vector2(-10 - W, 10); card.offsetMax = new Vector2(-10, -10); }
+            var title = T(card, "GARAGE", 14, Ink, TextAnchor.MiddleLeft, UIKit.Wide); TopStrip(title.rectTransform, 16, 24, 20, 100);
+            var name = T(card, CarStyle.BODIES[edit.body] + (edit.factory >= 0 ? " · " + CarVisual.LIVERIES[edit.factory].name : " · " + CarStyle.PAINTS[edit.paint].name + " " + CarStyle.FINISHES[edit.finish]), 8, Ink60, TextAnchor.MiddleLeft, UIKit.MonoBold); TopStrip(name.rectTransform, 38, 12, 21, 100);
+            var done = Btn(card, "DONE", Ink, White, 10, () => { edit = null; CloseSheet(); }); var dr = (RectTransform)done.transform; dr.anchorMin = dr.anchorMax = new Vector2(1, 1); dr.pivot = new Vector2(1, 1); dr.sizeDelta = new Vector2(76, 32); dr.anchoredPosition = new Vector2(-14, -14);
+            // tabs
+            var tabs = R("Tabs", card); TopStrip(tabs, 58, 28, 12, 12); Fill(tabs, Field);
+            for (int i = 0; i < GTABS.Length; i++)
+            {
+                int k = i; bool on = garageTab == i; var b = Btn(tabs, GTABS[i], on ? White : new Color(0, 0, 0, 0), on ? Ink : Ink60, 8, () => { garageTab = k; garageScroll = new Vector2(0, 1); BuildSheet(); });
+                var r = (RectTransform)b.transform; r.anchorMin = new Vector2(i / (float)GTABS.Length, 0); r.anchorMax = new Vector2((i + 1) / (float)GTABS.Length, 1); r.offsetMin = new Vector2(2, 2); r.offsetMax = new Vector2(-2, -2);
+            }
+            // content
+            float cw = W - 24; var rows = new List<System.Action<RectTransform, float>>(); float y = 6; ScrollRect sr = null;
+            var content = Scroller(card, 92, 10, 10, ref sr);
+            void Apply() { game.visual.ApplyStyle(edit); Settings.style = edit.ToString(); Settings.livery = Mathf.Max(0, edit.factory); Settings.plume = edit.plume; garageScroll = new Vector2(0, sr.verticalNormalizedPosition); BuildSheet(); }
+            void Label(string a, string b = null)
+            {
+                var t = T(content, a, 8, Ink60, TextAnchor.UpperLeft, UIKit.MonoBold); TopStrip(t.rectTransform, y, 12, 14, 14);
+                if (b != null) { var t2 = T(content, b, 8, Ink, TextAnchor.UpperRight, UIKit.MonoBold); TopStrip(t2.rectTransform, y, 12, 14, 14); }
+                y += 16;
+            }
+            void Chips(string label, string[] opts, int sel, System.Action<int> pick, string[] subs = null)
+            {
+                Label(label, subs != null && sel >= 0 && sel < subs.Length ? subs[sel] : null);
+                float x = 12;
+                for (int i = 0; i < opts.Length; i++)
+                {
+                    float w = opts[i].Length * 6.3f + 22; if (x + w > cw + 12) { x = 12; y += 31; }
+                    int k = i; bool on = i == sel; var b = Btn(content, opts[i], on ? Ink : Field, on ? White : Ink, 8, () => pick(k), UIKit.MonoBold);
+                    var r = (RectTransform)b.transform; r.anchorMin = r.anchorMax = new Vector2(0, 1); r.pivot = new Vector2(0, 1); r.sizeDelta = new Vector2(w, 26); r.anchoredPosition = new Vector2(x, -y);
+                    x += w + 5;
+                }
+                y += 38;
+            }
+            void Swatches(string label, (string name, Color c)[] cols, int sel, System.Action<int> pick, bool split = false)
+            {
+                Label(label, sel >= 0 && sel < cols.Length ? cols[sel].name : null);
+                float x = 14; const float D = 26;
+                for (int i = 0; i < cols.Length; i++)
+                {
+                    if (x + D > cw + 12) { x = 14; y += D + 8; }
+                    int k = i; var col = cols[i].c; if (col.a < .01f) col = i == 4 ? edit.Paint : edit.Accent;
+                    var b = Btn(content, "", new Color(0, 0, 0, 0), Ink, 8, () => pick(k)); var r = (RectTransform)b.transform; r.anchorMin = r.anchorMax = new Vector2(0, 1); r.pivot = new Vector2(0, 1); r.sizeDelta = new Vector2(D, D); r.anchoredPosition = new Vector2(x, -y);
+                    var dot = At("Sw", r, new Vector2(.5f, .5f), new Vector2(.5f, .5f), Vector2.zero, new Vector2(D - 6, D - 6)).gameObject.AddComponent<Image>(); dot.sprite = UIKit.DotSprite; dot.color = new Color(col.r, col.g, col.b, 1); dot.raycastTarget = false;
+                    if (i == sel) { var ring = At("Ring", r, new Vector2(.5f, .5f), new Vector2(.5f, .5f), Vector2.zero, new Vector2(D + 2, D + 2)).gameObject.AddComponent<Image>(); ring.sprite = UIKit.RingSprite; ring.color = Ink; ring.raycastTarget = false; }
+                    x += D + 6;
+                }
+                y += D + 14;
+            }
+            switch (garageTab)
+            {
+                case 0:
+                    Chips("BODY", CarStyle.BODIES, edit.body, k => { edit.body = k; Apply(); }, CarStyle.BODY_SUB);
+                    Chips("NOSE", CarStyle.NOSES, edit.nose, k => { edit.nose = k; Apply(); });
+                    break;
+                case 1:
+                    Chips("RIMS", CarStyle.WHEELS, edit.wheel, k => { edit.wheel = k; Apply(); });
+                    Chips("TYRES", CarStyle.TYRES, edit.tyre, k => { edit.tyre = k; Apply(); });
+                    Swatches("RIM COLOUR", CarStyle.RIMS, edit.rim, k => { edit.rim = k; Apply(); });
+                    break;
+                case 2:
+                    Chips("WING", CarStyle.WINGS, edit.wing, k => { edit.wing = k; Apply(); });
+                    Chips("ROOF", CarStyle.ROOFS, edit.roof, k => { edit.roof = k; Apply(); });
+                    Chips("SIDES", CarStyle.SIDES, edit.side, k => { edit.side = k; Apply(); });
+                    break;
+                case 3:
+                    {
+                        var fac = new string[CarVisual.LIVERIES.Length + 1]; for (int i = 0; i < CarVisual.LIVERIES.Length; i++) fac[i] = CarVisual.LIVERIES[i].name; fac[^1] = "CUSTOM";
+                        Chips("LIVERY", fac, edit.factory < 0 ? fac.Length - 1 : edit.factory, k => { edit.factory = k == fac.Length - 1 ? -1 : k; Apply(); });
+                        Swatches("PAINT", CarStyle.PAINTS, edit.factory < 0 ? edit.paint : -1, k => { edit.paint = k; edit.factory = -1; Apply(); });
+                        Swatches("ACCENT", CarStyle.PAINTS, edit.factory < 0 ? edit.accent : -1, k => { edit.accent = k; edit.factory = -1; Apply(); });
+                        Chips("PATTERN", CarStyle.PATTERNS, edit.factory < 0 ? edit.pattern : -1, k => { edit.pattern = k; edit.factory = -1; Apply(); });
+                        Chips("FINISH", CarStyle.FINISHES, edit.factory < 0 ? edit.finish : -1, k => { edit.finish = k; edit.factory = -1; Apply(); });
+                        Chips("CANOPY", CarStyle.CANOPIES, edit.canopy, k => { edit.canopy = k; Apply(); });
+                    }
+                    break;
+                case 4:
+                    Swatches("LIGHT STRIPS", CarStyle.LEDS, edit.led, k => { edit.led = k; Apply(); });
+                    Swatches("UNDERGLOW", CarStyle.GLOWS, edit.glow, k => { edit.glow = k; Apply(); });
+                    {
+                        var pl = new (string, Color)[CarVisual.PLUMES.Length]; for (int i = 0; i < pl.Length; i++) pl[i] = (CarVisual.PLUMES[i].name, CarVisual.PLUMES[i].swatch);
+                        Swatches("ROCKET PLUME", pl, edit.plume, k => { edit.plume = k; Apply(); game.PreviewBoost(); });
+                    }
+                    break;
+                default:
+                    {
+                        var names = new string[CarStyle.PRESETS.Length]; for (int i = 0; i < names.Length; i++) names[i] = CarStyle.PRESETS[i].name;
+                        Chips("START FROM A LOOK", names, -1, k => { edit = CarStyle.Parse(CarStyle.PRESETS[k].style); Apply(); });
+                        Chips("OR", new[] { "SURPRISE ME", "BACK TO STOCK" }, -1, k =>
+                        {
+                            if (k == 1) edit = CarStyle.Stock();
+                            else { var r = new System.Random(); edit = new CarStyle { body = r.Next(5), wheel = r.Next(5), tyre = r.Next(4), wing = r.Next(5), roof = r.Next(6), nose = r.Next(5), side = r.Next(5), factory = -1, paint = r.Next(16), accent = r.Next(16), finish = r.Next(6), pattern = r.Next(8), rim = r.Next(6), canopy = r.Next(5), glow = r.Next(6), plume = r.Next(CarVisual.PLUMES.Length), led = r.Next(5) }; }
+                            Apply();
+                        });
+                        var note = T(content, "EVERY PART SITS ON THE SAME VS-02 CHASSIS: LOOKS CHANGE, HANDLING DOESN'T.", 7, Ink60, TextAnchor.UpperLeft, UIKit.MonoBold); note.horizontalOverflow = HorizontalWrapMode.Wrap; TopStrip(note.rectTransform, y, 24, 14, 14); y += 28;
+                    }
+                    break;
+            }
+            content.sizeDelta = new Vector2(0, y + 10);
+            Canvas.ForceUpdateCanvases(); sr.verticalNormalizedPosition = garageScroll.y;
+            sheet.SetAsLastSibling(); loading.SetAsLastSibling();
         }
 
         public void ShowMenu()
@@ -406,6 +586,7 @@ namespace VoidStunts
         public void ShowHud(bool timed, bool race = false, bool courier = false)
         {
             courierHud = courier; jobBtn.gameObject.SetActive(courier); shopBtn.gameObject.SetActive(false); jobT.text = ""; jobT.gameObject.SetActive(courier);
+            minimap.gameObject.SetActive(game.Levels[Settings.level].IsCourier && game.map != null); if (sayBox && !courier) sayBox.gameObject.SetActive(false);
             if (courier) timed = true;
             raceHud = race; deltaT.text = ""; var tb = (RectTransform)timer.transform.parent; tb.sizeDelta = new Vector2(race ? 92 : 72, 26);
             menu.gameObject.SetActive(false); if (sheet) { Destroy(sheet.gameObject); sheet = null; sheetKind = -1; } game.cam.sheetOpen = false;
@@ -436,11 +617,10 @@ namespace VoidStunts
             if (courierHud && cr != null)
             {
                 score.text = "₵ " + cr.credits.ToString("N0"); mult.transform.parent.gameObject.SetActive(false);
-                if (cr.job != null) { float left = cr.job.limit - cr.timer; int tt = Mathf.CeilToInt(Mathf.Abs(left)); timer.text = (left < 0 ? "−" : "") + (tt / 60) + ":" + (tt % 60).ToString("00"); timer.color = left < 0 ? Red : left < 10 ? Volt : White; }
+                if (cr.ride != null) { float left = cr.Left; int tt = Mathf.CeilToInt(Mathf.Abs(left)); timer.text = (left < 0 ? "−" : "") + (tt / 60) + ":" + (tt % 60).ToString("00"); timer.color = left < 0 ? Red : left < 10 ? Volt : White; }
                 else { timer.text = "TIER " + cr.Tier; timer.color = White; }
-                jobT.text = cr.job == null ? "TAP JOBS FOR WORK" : cr.status + "\n" + (cr.carrying ? cr.job.cargo.name + " · " + Mathf.RoundToInt(cr.condition * 100) + "%" + (cr.tips > 1 ? " · TIPS ₵" + Mathf.RoundToInt(cr.tips) : "") : cr.job.client.name + " · " + cr.job.cargo.name);
+                jobT.text = cr.status + (cr.status2.Length > 0 ? "\n" + cr.status2 : "");
                 shopBtn.gameObject.SetActive(cr.InGarage && courierPanel == null);
-                jobBtn.GetComponentInChildren<Text>().text = cr.job == null ? "JOBS" : "JOB";
             }
             else if (raceHud && rc != null)
             {
@@ -459,10 +639,51 @@ namespace VoidStunts
             fuelFill.anchorMin = Vector2.zero; fuelFill.anchorMax = new Vector2(Mathf.Clamp01(game.car.fuel), 1); fuelFill.offsetMin = fuelFill.offsetMax = Vector2.zero;
             fuelFill.GetComponent<Image>().color = game.car.boosting ? White : Volt;
             speed.text = Mathf.RoundToInt(game.car.rb.linearVelocity.magnitude * 3.6f) + " KM/H";
+            Tick17(dt);
             int i = 0;
-            foreach (var t in game.input.thumbs.Values) { if (i > 2) break; Thumb(thumbDots[i], t.p0); Thumb(thumbDots[i + 1], t.p); i += 2; }
+            if (!Settings.oneThumb) foreach (var t in game.input.thumbs.Values) { if (i > 2) break; Thumb(thumbDots[i], t.p0); Thumb(thumbDots[i + 1], t.p); i += 2; }
             for (; i < 4; i++) thumbDots[i].enabled = false;
         }
+        void Tick17(float dt)
+        {
+            // minimap
+            if (minimap.gameObject.activeSelf)
+            {
+                var cr = game.courier; var spots = game.Levels[Settings.level].Spots;
+                minimap.Tick(game.car.transform, game.car.rb.linearVelocity.magnitude, cr != null ? cr.MapFares() : null, spots != null && spots.Count > 0 ? spots[0].pos : null);
+            }
+            // dialogue card: fade in, type the line out, hold, fade out
+            if (sayBox.gameObject.activeSelf)
+            {
+                sayAge += dt; sayT -= dt; int n = Mathf.Min(sayFull.Length, Mathf.FloorToInt(sayAge * 48)); if (sayText.text.Length != n) sayText.text = sayFull.Substring(0, n);
+                sayG.alpha = Mathf.Clamp01(sayAge / .18f) * Mathf.Clamp01(sayT / .4f); sayBox.anchoredPosition = new Vector2(14 - 8 * (1 - Mathf.Clamp01(sayAge / .25f)), -92);
+                if (sayT <= 0) sayBox.gameObject.SetActive(false);
+            }
+            // one-thumb ring
+            bool one = Settings.oneThumb && game.input.active; var th = one ? game.input.One : null;
+            oneRing.gameObject.SetActive(th != null); oneDot.gameObject.SetActive(th != null);
+            if (th != null)
+            {
+                Place(oneRing, th.p0); Place(oneDot, th.p); bool air = game.car.grounded == 0;
+                oneRingImg.sprite = air ? ringAir : ringGround; oneCharge.fillAmount = air ? 0 : Mathf.Clamp01(game.input.DriftCharge / 2f);
+                oneHint.text = game.car.flying ? "FLIGHT" : air ? (game.input.stir > .1f ? "ROLL" : "LET GO TO LAND") : game.car.drifting ? "LET GO OF THE DRIFT · SLINGSHOT" : "";
+                oneDot.color = game.car.boosting ? new Color(.83f, 1, .1f, .95f) : game.car.drifting ? new Color(1f, .55f, .72f, .95f) : new Color(.97f, .96f, .93f, .9f);
+            }
+            // a name tag over the nearest named character at the kerb
+            var c2 = game.courier; bool tag = false;
+            if (c2 != null && c2.ride == null)
+            {
+                CourierMode.Fare best = null; float bd = 90;
+                foreach (var f in c2.waiting) { if (!f.Named) continue; float d = Vector3.Distance(f.pos, game.car.rb.position); if (d < bd) { bd = d; best = f; } }
+                if (best != null)
+                {
+                    var sp = game.camera3d.WorldToScreenPoint(best.pos + Vector3.up * 3.3f);
+                    if (sp.z > 0) { tag = true; fareTagT.text = "★ " + best.name + " · CH." + (best.chapter + 1); fareTag.sizeDelta = new Vector2(fareTagT.text.Length * 5.6f + 18, 18); fareTag.anchoredPosition = ((Vector2)sp - Screen.safeArea.min) / UIScale.Factor; }
+                }
+            }
+            fareTag.gameObject.SetActive(tag);
+        }
+        void Place(Component c, Vector2 pt) { var px = pt / TouchInput.PointsPerPixel; ((RectTransform)c.transform).anchoredPosition = (px - Screen.safeArea.min) / UIScale.Factor; }
         void Thumb(Image d, Vector2 pt)
         {
             // touch points arrive in input points; convert to pixels, then to this canvas (origin = safe-area corner)

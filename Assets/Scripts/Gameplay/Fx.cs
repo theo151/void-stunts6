@@ -47,16 +47,19 @@ namespace VoidStunts
             foreach (var r in ctx.rings)
             {
                 r.flash = Mathf.Max(0, r.flash - dt * 2);
-                float k = r.active ? 2.4f + Mathf.Sin(time * 3 + r.c.x) * .4f + r.flash * 6 : .25f;
-                r.led.SetFloat("_Intensity", k); r.led.SetColor("_BaseColor", r.active ? new Color(.83f, 1, 0) : new Color(.5f, .5f, .5f));
-                if (r.t) r.t.localRotation = Quaternion.FromToRotation(Vector3.forward, r.n) * Quaternion.Euler(0, 0, time * (r.active ? 12 : 2));
+                // a slow breath while it's live, a bright flash as you pass, then a cool dim line while it recharges
+                float k = r.active ? 2.2f + Mathf.Sin(time * 1.6f + r.c.x) * .35f + r.flash * 5 : .35f;
+                r.led.SetFloat("_Intensity", k); r.led.SetColor("_BaseColor", r.active ? new Color(1f, .7f, .48f) : new Color(.42f, .45f, .5f));
+                if (r.t) r.t.localRotation = Quaternion.FromToRotation(Vector3.forward, r.n) * Quaternion.Euler(0, 0, time * (r.active ? 4 : 1));
             }
             foreach (var p in ctx.pads)
             {
-                p.ok = Mathf.MoveTowards(p.ok, 1, dt * 2.5f);
-                var m = p.mr.sharedMaterial; m.SetFloat("_Intensity", 1.6f + (p.cool > .3f ? 3 : 0) + Mathf.Sin(time * 6) * .25f);
-                m.SetColor("_BaseColor", Color.Lerp(new Color(1, .2f, .2f), new Color(.83f, 1, 0), p.ok));
-                m.SetTextureOffset("_BaseMap", new Vector2(0, -time * 1.4f));
+                p.ok = Mathf.MoveTowards(p.ok, 1, dt * 2.5f); p.fired = Mathf.Max(0, p.fired - dt * 2);
+                var m = p.mr.sharedMaterial; bool launch = p.target.HasValue;
+                if (p.locked) { m.SetFloat("_Intensity", .3f); m.SetFloat("_Speed", .2f); continue; }
+                m.SetFloat("_Intensity", (launch ? 1.8f : 1.5f) + p.fired * 4); m.SetFloat("_Speed", 1 + p.fired * 3);
+                var on = launch ? new Color(1f, .5f, .72f) : new Color(1f, .78f, .55f);
+                m.SetColor("_BaseColor", Color.Lerp(new Color(.55f, .35f, .35f), on, p.ok));
             }
         }
     }

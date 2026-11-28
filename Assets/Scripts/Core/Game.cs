@@ -15,6 +15,7 @@ namespace VoidStunts
         public Level[] Levels = { new TrackLevel(), new DistrictLevel(), new SkyLevel(), new ParkLevel(), new CityLevel(), new CanyonLevel(), new ProvingLevel() };
         public Camera camera3d; public ChaseCamera cam; public Atmos atmos; public Looks looks; public CarController car; public CarVisual visual; public TyreTracks tracks;
         public TouchInput input; public SynthAudio sound; public GameUI ui; public Fx fx; public Vegetation veg; public Scoring score; public TimeTrial race; public CourierMode courier;
+        public MapData map;   // the baked top-down map and route grid (courier levels)
         public System.Collections.Generic.List<CourierSpot> ctxSpots => Levels[builtLevel].Spots;
         LevelContext ctx; Transform levelRoot; int builtLevel = -1; float countT, previewBoost; readonly float[] hubY = new float[4], spin = new float[4];
         float coachT; int coachStep;
@@ -43,13 +44,14 @@ namespace VoidStunts
 
             var carGo = new GameObject("VS-02"); carGo.transform.SetParent(transform, false); carGo.AddComponent<Rigidbody>();
             car = carGo.AddComponent<CarController>(); car.Setup();
-            visual = carGo.AddComponent<CarVisual>(); visual.Build(); visual.ApplyLivery(Settings.livery); visual.ApplyPlume(Settings.plume);
+            visual = carGo.AddComponent<CarVisual>(); visual.Build();   // the garage style (or the stock VS-02) with its paint and lights
             foreach (var t in carGo.GetComponentsInChildren<Transform>(true)) t.gameObject.layer = CarController.CarLayer;
             tracks = new GameObject("Tracks").AddComponent<TyreTracks>(); tracks.transform.SetParent(transform, false); tracks.Init(car);
 
             cam = cg.AddComponent<ChaseCamera>(); cam.cam = camera3d; cam.car = car;
-            input = gameObject.AddComponent<TouchInput>(); input.car = car; input.onVerb = v => { sound.Sfx("trick"); Haptics.Play(Haptics.Kind.Selection); CoachDone(v); };
-            input.onDoubleTap = () => { if (state != State.Play && state != State.Free) return; if (!car.flightEnabled && car.grounded == 0) { ui.Toast("FLIGHT FINS NEEDED · BUY THEM AT THE VINE YARD"); return; } if (car.ToggleFlight()) { sound.Sfx("mode"); Haptics.Play(Haptics.Kind.Light); if (car.flying) { ui.Toast("FLIGHT · LEFT THUMB STEERS · DOUBLE-TAP TO DROP"); CoachDone("flight"); } } };
+            input = gameObject.AddComponent<TouchInput>(); input.car = car; input.oneThumb = Settings.oneThumb; input.onVerb = v => { sound.Sfx("trick"); Haptics.Play(Haptics.Kind.Selection); CoachDone(v); };
+            input.onSling = k => { ui.Toast(k > .6f ? "SLINGSHOT · FULL CHARGE" : "SLINGSHOT"); sound.Sfx("pad"); cam.Kick(); Haptics.Play(k > .6f ? Haptics.Kind.Heavy : Haptics.Kind.Medium); };
+            input.onDoubleTap = () => { if (state != State.Play && state != State.Free) return; if (!car.flightEnabled && car.grounded == 0) { ui.Toast("FLIGHT FINS NEEDED · BUY THEM AT THE VINE YARD"); return; } if (car.ToggleFlight()) { sound.Sfx("mode"); Haptics.Play(Haptics.Kind.Light); if (car.flying) { ui.Toast(Settings.oneThumb ? "FLIGHT · DRAG TO BANK AND CLIMB · DOUBLE-TAP TO DROP" : "FLIGHT · LEFT THUMB STEERS · DOUBLE-TAP TO DROP"); CoachDone("flight"); } } };
             sound = new GameObject("Audio").AddComponent<SynthAudio>(); sound.transform.SetParent(transform, false); sound.muted = !Settings.sound;
             fx = new GameObject("Fx").AddComponent<Fx>(); fx.transform.SetParent(transform, false); fx.Init();
             ui = new GameObject("UI").AddComponent<GameUI>(); ui.transform.SetParent(transform, false); ui.game = this; ui.Build();
@@ -80,6 +82,9 @@ namespace VoidStunts
             atmos.Apply(L.Atmosphere >= 0 && !Settings.atmosPinned ? L.Atmosphere : Settings.atmos);
             Settings.ApplyQuality(veg);
             builtLevel = i; Physics.SyncTransforms();
+            // the top-down map (courier levels) and the pedestrians walking the sidewalks
+            map = L.IsCourier ? MapData.Bake(ctx) : null; ui.minimap.SetData(map); ui.minimap.gameObject.SetActive(false);
+            if (L.Walkways != null) levelRoot.gameObject.AddComponent<Crowd>().Init(camera3d, L.Walkways, 34, 99 + i);
             car.frozen = true; car.Place(ctx.spawn, ctx.spawnYaw, .9f); tracks.ResetAll(); cam.Snap(ctx.spawnYaw);
             yield return new WaitForFixedUpdate();
             ui.Loading(false); done?.Invoke();
@@ -107,7 +112,7 @@ namespace VoidStunts
         public void StartRun(bool free)
         {
             if (builtLevel != Settings.level) { StartCoroutine(LoadLevel(Settings.level, () => StartRun(free))); return; }
-            ui.free = free; paused = false; Time.timeScale = 1;
+            ui.free = free; paused = false; Time.timeScale = 1; input.oneThumb = Settings.oneThumb;
             car.Place(ctx.spawn, ctx.spawnYaw, .9f); car.fuel = 1; tracks.ResetAll(); cam.menu = false; cam.Snap(ctx.spawnYaw);
             foreach (var r in ctx.rings) { r.active = true; r.cool = 0; r.side = float.NaN; }
             score = new Scoring(car, Levels[Settings.level], ctx);
@@ -167,11 +172,19 @@ namespace VoidStunts
             ("gas", "RIGHT THUMB · HOLD FOR GAS"), ("steer", "LEFT THUMB · SLIDE SIDEWAYS TO STEER"), ("boost", "RIGHT THUMB · SLIDE OR FLICK UP FOR ROCKET"),
             ("hop", "LEFT THUMB · FLICK UP TO HOP"), ("flick", "IN THE AIR · SLIDE OR FLICK TO ROTATE · HOLD STILL TO CATCH"),
             ("flight", "IN THE AIR · DOUBLE-TAP TO FLY") };
-        void CoachDone(string v) { if (coachStep < COACH.Length && COACH[coachStep].verb == v) { coachStep++; coachT = 0; } }
+        static readonly (string verb, string text)[] COACH1 = {
+            ("gas", "ONE THUMB · HOLD ANYWHERE TO DRIVE"), ("steer", "SLIDE SIDEWAYS TO STEER"), ("boost", "PUSH UP FOR ROCKET"),
+            ("drift", "PULL DOWN AND TO THE SIDE AT SPEED TO DRIFT"), ("sling", "LET GO OF A DRIFT · SLINGSHOT"), ("hop", "FLICK UP AND LET GO TO HOP"),
+            ("flick", "IN THE AIR · DRAG TO FLIP AND SPIN · STIR IN A CIRCLE TO ROLL"), ("settle", "LET GO IN THE AIR · THE CAR LANDS ITSELF"), ("flight", "IN THE AIR · DOUBLE-TAP TO FLY") };
+        (string verb, string text)[] Coaches => Settings.oneThumb ? COACH1 : COACH;
+        void CoachDone(string v) { var C = Coaches; if (coachStep < C.Length && C[coachStep].verb == v) { coachStep++; coachT = 0; } }
         void CoachTick(float dt)
         {
+            var COACH = Coaches;
             if (coachStep >= COACH.Length || !Settings.coach) { ui.Coach(""); return; }
             coachT += dt; var c = COACH[coachStep];
+            if (c.verb == "drift" && car.drifting && coachT > .5f) CoachDone("drift");
+            if (c.verb == "settle" && car.grounded == 0 && car.inp.settle && coachT > .3f) CoachDone("settle");
             if (c.verb == "gas" && car.inp.gas > 0 && coachT > .8f) CoachDone("gas");
             if (c.verb == "steer" && Mathf.Abs(car.inp.steer) > .3f && coachT > .8f) CoachDone("steer");
             if (c.verb == "boost" && car.boosting) CoachDone("boost");
@@ -205,7 +218,7 @@ namespace VoidStunts
             }
             else { car.ClearEvents(); looks.Tick(dt, false, false, false, car.rb.position, null); }
             if (Input.GetKeyDown(KeyCode.Escape) || Input.GetKeyDown(KeyCode.P)) Pause(!paused);
-            if (state == State.Count) ui.Coach(Settings.coach ? "TWO THUMBS · LEFT STEERS THE BODY · RIGHT IS POWER" : "");
+            if (state == State.Count) ui.Coach(Settings.coach ? (Settings.oneThumb ? "ONE THUMB · HOLD TO DRIVE · SLIDE TO STEER" : "TWO THUMBS · LEFT STEERS THE BODY · RIGHT IS POWER") : "");
 
             // visual: wheels, steering, plume
             car.HubHeights(hubY, spin); previewBoost = Mathf.Max(0, previewBoost - dt);

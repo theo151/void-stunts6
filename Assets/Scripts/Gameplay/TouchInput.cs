@@ -8,6 +8,13 @@ namespace VoidStunts
     /// LEFT = BODY   ground: slide sideways to steer · flick up to hop      air: slide to flip/roll · flick to throw a rotation · hold still to catch
     /// RIGHT = POWER ground: hold for gas · slide up for rocket, down to brake · flick up = rocket burst · flick down = drift   air: slide sideways to spin · flick to spin
     /// Keyboard works in the editor. Distances are in points (iOS pt), not pixels.
+    ///
+    /// ONE THUMB (Settings.oneThumb) — "FLOW": one thumb anywhere on the screen does everything.
+    ///   GROUND  hold = drive · slide sideways = steer · pull down = brake · pull down and to a side at speed = drift
+    ///           push up = rocket · flick up and let go = hop · let a drift go = SLINGSHOT (the longer the drift, the bigger)
+    ///   AIR     drag up/down = flip · drag sideways = spin · stir in a circle = barrel roll · hold still = catch
+    ///           LET GO = the car settles itself onto its wheels as the ground comes up (momentum is kept until then)
+    ///   FLIGHT  double-tap in the air · drag to bank and climb · flick up = burst · let go = glide · double-tap to drop
     /// </summary>
     public class TouchInput : MonoBehaviour
     {
@@ -18,6 +25,9 @@ namespace VoidStunts
         public readonly List<(List<Vector2> pts, float t)> streaks = new();
         const float GZ = 55;
         float burstT, driftT; bool wasAir, wasFlying; float ppp = 3;
+        // one thumb
+        const float OZ = 58, OMAX = 92; float oDrift, oStirT, oPrevAng, oRoll; bool oHadAng; public bool oneThumb; public float stir;
+        public Thumb One { get { foreach (var t in thumbs.Values) return t; return null; } }
         public static float PointsPerPixel => 1f / Mathf.Max(1, (Screen.dpi > 0 ? Screen.dpi : 460) / 153f);
 
         void Start() { ppp = 1 / PointsPerPixel; }
@@ -26,7 +36,9 @@ namespace VoidStunts
         void Down(int id, Vector2 px)
         {
             if (!active || (blocked != null && blocked(px))) return;
-            bool left = px.x < Screen.width / 2f; foreach (var t in thumbs.Values) if (t.left == left) return;
+            bool left = px.x < Screen.width / 2f;
+            if (oneThumb) { if (thumbs.Count > 0) return; left = false; }
+            else foreach (var t in thumbs.Values) if (t.left == left) return;
             var p = px / ppp; var th = new Thumb { id = id, left = left, p0 = p, p = p, t0 = Now }; th.hist.Add((Now, p)); thumbs[id] = th;
         }
         void Move(int id, Vector2 px)
@@ -50,7 +62,14 @@ namespace VoidStunts
             if (v < .5f || Mathf.Sqrt(dx * dx + dy * dy) < 22) return;
             float vx = dx / dtm, vy = dy / dtm; bool air = car.grounded == 0, vert = Mathf.Abs(dy) > Mathf.Abs(dx) * 1.2f, horiz = Mathf.Abs(dx) > Mathf.Abs(dy) * 1.2f;
             string did = null;
-            if (t.left)
+            if (oneThumb)
+            {
+                // a quick flick up and off the glass: hop on the ground, a rocket burst in flight; sideways or down flicks throw a spin in the air
+                if (vert && dy < 0 && !air) { car.inp.hop = 7; did = "hop"; }
+                else if (vert && dy < 0 && car.flying) { burstT = .6f; did = "boost"; }
+                else if (air && !car.flying) { car.inp.flick += new Vector3(Mathf.Clamp(-vy * 4f, -8, 8), Mathf.Clamp(vx * 4f, -8, 8), 0); did = "flick"; }
+            }
+            else if (t.left)
             {
                 if (!air && vert && dy < 0) { car.inp.hop = 7; did = "hop"; }
                 else if (air) { car.inp.flick += new Vector3(Mathf.Clamp(-vy * 4.5f, -9, 9), 0, -Mathf.Clamp(vx * 4.5f, -9, 9)); did = "flick"; }
@@ -89,7 +108,8 @@ namespace VoidStunts
 
         void Read(float dt)
         {
-            var inp = car.inp; bool air = car.grounded == 0;
+            if (oneThumb) { ReadOne(dt); return; }
+            var inp = car.inp; bool air = car.grounded == 0; inp.settle = false;
             Thumb L = null, R = null; foreach (var t in thumbs.Values) { if (t.left) L = t; else R = t; }
             // on take-off both thumbs re-anchor where they are — nothing rotates until you move on purpose
             if (air && !wasAir) foreach (var t in thumbs.Values) t.p0 = t.p;
@@ -111,5 +131,92 @@ namespace VoidStunts
             if (Input.GetKeyDown(KeyCode.E)) burstT = .6f;
             if (Input.GetKeyDown(KeyCode.F)) onDoubleTap?.Invoke();
         }
+    
+        // ================================================================ ONE THUMB
+        /// <summary>Normalised thumb offset from its anchor (−1…1 each axis, y up). The anchor follows a thumb that runs past the ring.</summary>
+        Vector2 Off(Thumb t)
+        {
+            var d = t.p - t.p0;   // input points are y-up (Unity screen space)
+            if (d.magnitude > OMAX) { t.p0 = t.p - d.normalized * OMAX; d = t.p - t.p0; }
+            return new Vector2(Mathf.Clamp(d.x / OZ, -1.6f, 1.6f), Mathf.Clamp(d.y / OZ, -1.6f, 1.6f));
+        }
+        static float Curve(float v, float dz = .1f) { float a = Mathf.Abs(v); if (a < dz) return 0; a = Mathf.Clamp01((a - dz) / (1 - dz)); return Mathf.Sign(v) * Mathf.Pow(a, 1.35f); }
+
+        void ReadOne(float dt)
+        {
+            var inp = car.inp; bool air = car.grounded == 0; var T = One;
+            if (air != wasAir && T != null) T.p0 = T.p;   // re-anchor on take-off and on landing: nothing carries over between ground and air
+            if (car.flying != wasFlying) { if (T != null) T.p0 = T.p; wasFlying = car.flying; }
+            wasAir = air;
+            burstT = Mathf.Max(0, burstT - dt);
+            var o = T != null ? Off(T) : Vector2.zero;
+            float vFwd = Vector3.Dot(car.rb.linearVelocity, car.transform.forward);
+            inp.pitch = inp.roll = inp.spin = 0; inp.@catch = false; inp.drift = false; inp.brake = 0; inp.gas = 0; inp.boost = burstT > 0; inp.settle = false;
+            // keyboard still works alongside (editor)
+            float kx = K(KeyCode.D) - K(KeyCode.A) + K(KeyCode.RightArrow) - K(KeyCode.LeftArrow);
+            if (car.flying)
+            {
+                inp.roll = Mathf.Clamp(Curve(o.x) + kx, -1, 1); inp.pitch = Mathf.Clamp(Curve(o.y), -1, 1);
+                inp.gas = T != null ? 1 : 0; inp.steer = 0; oDrift = 0; stir = 0;
+            }
+            else if (air)
+            {
+                stir = 0;
+                if (T != null)
+                {
+                    // stirring: the offset's angle sweeping round fast = barrel roll; straight drags = flip (y) and spin (x)
+                    float r = o.magnitude, ang = Mathf.Atan2(o.y, o.x);
+                    if (r > .45f)
+                    {
+                        if (oHadAng) { float da = Mathf.DeltaAngle(oPrevAng * Mathf.Rad2Deg, ang * Mathf.Rad2Deg) * Mathf.Deg2Rad; float w = da / Mathf.Max(dt, 1e-4f); if (Mathf.Abs(w) > 3.2f) { oStirT = .22f; oRoll = Mathf.Lerp(oRoll, Mathf.Clamp(-w / 7f, -1, 1), .35f); } }
+                        oPrevAng = ang; oHadAng = true;
+                    }
+                    else oHadAng = false;
+                    oStirT -= dt;
+                    if (oStirT > 0) { inp.roll = oRoll; stir = Mathf.Abs(oRoll); }
+                    else { oRoll = 0; inp.pitch = Curve(o.y, .14f); inp.spin = Curve(o.x, .14f); }
+                    var h = T.hist; float now = Now;
+                    bool still = (now - h[0].t > 150 || h.Count < 3) && (T.p - h[0].p).magnitude < 8 && r < .25f;
+                    inp.@catch = still;
+                    inp.gas = 1;
+                }
+                else { inp.settle = true; oHadAng = false; oStirT = 0; }
+                inp.steer = 0;
+            }
+            else
+            {
+                stir = 0; oHadAng = false;
+                if (T != null)
+                {
+                    bool down = o.y < -.45f, up = o.y > .5f, side = Mathf.Abs(o.x) > .32f;
+                    inp.steer = Mathf.Clamp(Curve(o.x, .08f), -1, 1);
+                    if (down && side && vFwd > 8) { inp.drift = true; inp.gas = 1; }
+                    else if (down) inp.brake = 1;
+                    else { inp.gas = 1; if (up) inp.boost = true; }
+                }
+                else inp.steer = Mathf.MoveTowards(inp.steer, 0, dt * 6);
+                if (kx != 0) inp.steer = Mathf.Clamp(kx, -1, 1);
+                if (Input.GetKey(KeyCode.W) || Input.GetKey(KeyCode.UpArrow)) inp.gas = 1;
+                if (Input.GetKey(KeyCode.S) || Input.GetKey(KeyCode.DownArrow)) inp.brake = 1;
+                // SLINGSHOT: hold a drift, let it go, and the car is flung out of it
+                bool drifting = car.drifting && car.grounded >= 3;
+                if (drifting) oDrift += dt;
+                else if (oDrift > 0)
+                {
+                    if (oDrift > .45f && !inp.drift && inp.brake == 0)
+                    {
+                        float k = Mathf.Clamp01((oDrift - .45f) / 1.6f);
+                        inp.kick = 3.5f + 6.5f * k; car.fuel = Mathf.Min(1, car.fuel + .1f + .15f * k);
+                        onVerb?.Invoke("sling"); onSling?.Invoke(k);
+                    }
+                    oDrift = 0;
+                }
+            }
+            if (Input.GetKeyDown(KeyCode.X) && car.grounded >= 2) inp.hop = 6.4f;
+            if (Input.GetKeyDown(KeyCode.F)) onDoubleTap?.Invoke();
+        }
+        public System.Action<float> onSling;
+        /// <summary>How long the current drift has been held (for the HUD's slingshot charge).</summary>
+        public float DriftCharge => oDrift;
     }
 }

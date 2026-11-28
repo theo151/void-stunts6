@@ -19,9 +19,9 @@ namespace VoidStunts
         readonly CarController car; readonly Level level; readonly LevelContext ctx;
 
         public System.Action<string, string, bool> onBank; public System.Action<string> onToast, onGoal, onSfx; public System.Action<float, Vector3, Vector3> onLand;
-        public System.Action<Ring> onRing; public System.Action<Pad> onPad; public System.Action onRespawn;
+        public System.Action<Ring> onRing; public System.Action<Pad> onPad; public System.Action onRespawn; public System.Action<float> onImpact; public System.Action<float, string> onTrick;
 
-        static readonly HashSet<string> SAFE = new() { "safe", "top", "via", "spur", "rooftail", "market", "stacks", "garage", "sidewalk", "street", "ground", "strip", "land_mesa", "land_tower", "land_hangar", "roof" };
+        static readonly HashSet<string> SAFE = new() { "safe", "top", "via", "spur", "rooftail", "market", "stacks", "garage", "sidewalk", "street", "ground", "strip", "land_mesa", "land_tower", "land_hangar", "roof", "plaza", "skyway", "plinth" };
 
         public Scoring(CarController c, Level l, LevelContext x) { car = c; level = l; ctx = x; safeP = x.spawn; safeYaw = x.spawnYaw; }
 
@@ -41,7 +41,7 @@ namespace VoidStunts
         void Bail(string why)
         {
             mult = 1; comboT = 0; lastBank = -99; crashT = 1; if (air != null) air.crashed = true;
-            onBank?.Invoke("BAILED", why, true); onSfx?.Invoke("bail");
+            onBank?.Invoke("BAILED", why, true); onSfx?.Invoke("bail"); onTrick?.Invoke(0, "bail");
         }
 
         public (List<string> names, float pts, float rot, int flips, int maxAxis) Trick(AirInfo a)
@@ -105,7 +105,7 @@ namespace VoidStunts
                     if (landTag != null) landTag = level.LandTag(landTag, pos);
                     if (a.t > .5f && scoringOn && !a.crashed)
                     {
-                        if (landTag == "water") Bail("IN THE CANAL");
+                        if (landTag == "water") { Bail("IN THE CANAL"); onTrick?.Invoke(0, "water"); }
                         else if (align < .55f || car.roofHit) Bail("SKETCHY LANDING");
                         else
                         {
@@ -113,7 +113,7 @@ namespace VoidStunts
                             if (tp.pts > 120)
                             {
                                 float mc = 1; if (align > .95f) { tp.names.Add("CLEAN"); mc = 1.2f; }
-                                int tot = Bank(tp.pts * mc, tp.names.Count > 0 ? string.Join(" · ", tp.names) : "AIR");
+                                int tot = Bank(tp.pts * mc, tp.names.Count > 0 ? string.Join(" · ", tp.names) : "AIR"); onTrick?.Invoke(tot, tp.flips > 0 ? "flip" : a.t > 1.6f ? "air" : "trick");
                                 statBestLand = Mathf.Max(statBestLand, tot); statFlips += tp.flips;
                                 if (tp.flips > 0) Goal("flip"); if (tp.maxAxis >= 2 || tp.rot >= 2) Goal("double");
                             }
@@ -163,20 +163,20 @@ namespace VoidStunts
                         float vy = Mathf.Sqrt(2 * g * (top - pos.y)), tUp = vy / g, tDown = Mathf.Sqrt(2 * Mathf.Max(.1f, top - tg.y) / g);
                         var hd = new Vector3(tg.x - pos.x, 0, tg.z - pos.z);
                         car.rb.linearVelocity = hd / (tUp + tDown) + Vector3.up * vy; car.rb.angularVelocity = Vector3.zero;
-                        p.cool = 1.5f; onPad?.Invoke(p); onSfx?.Invoke("pad"); launchFrom = p.c; continue;
+                        p.cool = 1.5f; p.fired = 1; onPad?.Invoke(p); onSfx?.Invoke("pad"); launchFrom = p.c; continue;
                     }
                     // a pad only fires for a car running with it (within ~40°); crossing it or driving it backwards does nothing
                     float along = hs > 3 ? (vel.x * p.d.x + vel.z * p.d.z) / hs : (fh.x * p.d.x + fh.z * p.d.z) / fl, head = (fh.x * p.d.x + fh.z * p.d.z) / fl;
                     if (along < .76f || head < .7f) { p.cool = .25f; p.ok = 0; continue; }
                     var dir = hs > 2 ? hv / hs : p.d;   // speed only along the way you're already going: a pad never shoves you sideways
                     float v = Vector3.Dot(vel, dir); if (v < p.v) car.rb.linearVelocity = vel + dir * (p.v - Mathf.Max(v, 0));
-                    car.fuel = 1; p.cool = .8f; onPad?.Invoke(p); onSfx?.Invoke("pad");
+                    car.fuel = 1; p.cool = .8f; p.fired = 1; onPad?.Invoke(p); onSfx?.Invoke("pad");
                 }
             }
             // drift
             float slip = hs > 1 ? Mathf.Acos(Mathf.Clamp(Vector3.Dot(hv, fh / fl) / hs, -1, 1)) : 0;
             if (car.grounded >= 3 && hs > 9 && slip > 15 * Mathf.Deg2Rad && slip < 110 * Mathf.Deg2Rad) { driftOn = true; driftD += hs * dt; driftOff = 0; }
-            else if (driftOn) { driftOff += dt; if (driftOff > .35f || car.grounded < 2) { if (driftD > 15 && scoringOn) { Bank(driftD * 8, "DRIFT " + Mathf.RoundToInt(driftD) + " M"); if (driftD >= 40) Goal("drift40"); } driftOn = false; driftD = 0; } }
+            else if (driftOn) { driftOff += dt; if (driftOff > .35f || car.grounded < 2) { if (driftD > 15 && scoringOn) { onTrick?.Invoke(driftD * 8, "drift"); Bank(driftD * 8, "DRIFT " + Mathf.RoundToInt(driftD) + " M"); if (driftD >= 40) Goal("drift40"); } driftOn = false; driftD = 0; } }
             if (comboT > 0) { comboT -= dt; if (comboT <= 0) mult = 1; }
             // safe spot
             bool allSafe = car.grounded == 4; if (allSafe) foreach (var w in car.wheels) if (w.tag == null || !w.tag.safe || !SAFE.Contains(w.tag.tagName)) allSafe = false;
@@ -185,6 +185,7 @@ namespace VoidStunts
             if ((up.y < .35f && speed < 3 && car.grounded < 3) || (speed < .4f && car.grounded < 3 && !car.frozen)) upsideT += dt; else upsideT = 0;
             if (upsideT > 1.4f) { upsideT = 0; Respawn(); onToast?.Invoke("RESET TO LAST SAFE SPOT"); }
             if (pos.y < -40 || Mathf.Abs(pos.x) > ctx.extent + 80 || Mathf.Abs(pos.z) > ctx.extent + 80) { if (scoringOn) Bail("OUT OF BOUNDS"); Respawn(); }
+            if (car.impact > 6) onImpact?.Invoke(car.impact);
             car.ClearEvents();
         }
     }

@@ -7,16 +7,21 @@ namespace VoidStunts
     /// <summary>Persistent choices (PlayerPrefs) and the three quality tiers, tuned for A15 (iPhone 13 Pro / Pro Max) as the baseline.</summary>
     public static class Settings
     {
-        public static int level, livery, plume, look, atmos = 1, quality = 0; public static bool pixel, atmosPinned, sound = true, haptics = true, hz120, autoLooks = true, coach = true;
+        public static int level, livery, plume, look, atmos = 1, quality = 0, lookStrength = 1; public static bool oneThumb; public static string style = ""; public static bool pixel, atmosPinned, sound = true, haptics = true, hz120, autoLooks = true, coach = true;
         public static int[] favs = { 0, 2, 1 };
         public static readonly string[] QUALITY = { "PERFORMANCE", "BALANCED", "FIDELITY" };
+        public static readonly string[] STRENGTH = { "SUBTLE", "CLASSIC", "RICH" };
+        public static float LookAmt => new[] { .25f, .4f, .6f }[Mathf.Clamp(lookStrength, 0, 2)];
+        public static void ApplyLookStrength() => Shader.SetGlobalFloat("_VS_LookAmt", LookAmt);
 
         public static void Load()
         {
             level = PlayerPrefs.GetInt("vs.level2", 0); livery = PlayerPrefs.GetInt("vs.livery", 0); plume = PlayerPrefs.GetInt("vs.plume", 0);
             look = PlayerPrefs.GetInt("vs.look2", 0); atmos = PlayerPrefs.GetInt("vs.atmos", 1); quality = PlayerPrefs.GetInt("vs.quality2", 0);   // PERFORMANCE by default (Safari memory); v2 key resets older saves
             sound = PlayerPrefs.GetInt("vs.sound", 1) == 1; haptics = PlayerPrefs.GetInt("vs.haptics", 1) == 1; hz120 = PlayerPrefs.GetInt("vs.hz120", 0) == 1;
-            autoLooks = PlayerPrefs.GetInt("vs.auto", 1) == 1; coach = PlayerPrefs.GetInt("vs.coach", 1) == 1; pixel = false;   // the PIXEL render mode is retired: pixel art lives in the PIXEL looks atmosPinned = PlayerPrefs.GetInt("vs.atmosPin", 0) == 1;
+            autoLooks = PlayerPrefs.GetInt("vs.auto", 1) == 1; coach = PlayerPrefs.GetInt("vs.coach", 1) == 1; pixel = false;   // the PIXEL render mode is retired: pixel art lives in the PIXEL looks
+            atmosPinned = PlayerPrefs.GetInt("vs.atmosPin", 0) == 1;
+            lookStrength = PlayerPrefs.GetInt("vs.lookStr", 1); oneThumb = PlayerPrefs.GetInt("vs.oneThumb", 0) == 1; style = PlayerPrefs.GetString("vs.style", "");
             var f = PlayerPrefs.GetString("vs.favs2", "0,2,1"); var parts = f.Split(','); var l = new System.Collections.Generic.List<int>();
             foreach (var p in parts) if (int.TryParse(p, out var v) && v >= 0 && v < Looks.NAMES.Length) l.Add(v); favs = l.ToArray();
         }
@@ -25,6 +30,7 @@ namespace VoidStunts
             PlayerPrefs.SetInt("vs.level2", level); PlayerPrefs.SetInt("vs.livery", livery); PlayerPrefs.SetInt("vs.plume", plume); PlayerPrefs.SetInt("vs.look2", look);
             PlayerPrefs.SetInt("vs.atmos", atmos); PlayerPrefs.SetInt("vs.quality2", quality); PlayerPrefs.SetInt("vs.sound", sound ? 1 : 0); PlayerPrefs.SetInt("vs.haptics", haptics ? 1 : 0);
             PlayerPrefs.SetInt("vs.hz120", hz120 ? 1 : 0); PlayerPrefs.SetInt("vs.auto", autoLooks ? 1 : 0); PlayerPrefs.SetInt("vs.coach", coach ? 1 : 0); PlayerPrefs.SetInt("vs.pixel", pixel ? 1 : 0); PlayerPrefs.SetInt("vs.atmosPin", atmosPinned ? 1 : 0);
+            PlayerPrefs.SetInt("vs.lookStr", lookStrength); PlayerPrefs.SetInt("vs.oneThumb", oneThumb ? 1 : 0); PlayerPrefs.SetString("vs.style", style ?? "");
             PlayerPrefs.SetString("vs.favs2", string.Join(",", favs)); PlayerPrefs.Save();
         }
         public static int Best(string levelId) => PlayerPrefs.GetInt("vs.best." + levelId, 0);

@@ -6,7 +6,7 @@ namespace VoidStunts
     /// <summary>Every shader, texture and material the game uses, created once at boot from Resources.</summary>
     public static class Lib
     {
-        public static Shader Surface, Foliage, Emissive, Glass, Sky, Plume, Tracks, Pulse;
+        public static Shader Surface, Foliage, Emissive, Glass, Sky, Plume, Tracks, Pulse, Inlay;
         public static Texture2D Noise;
         static readonly Dictionary<string, Texture2D> cache = new();
 
@@ -37,7 +37,7 @@ namespace VoidStunts
         {
             if (Surface != null) return;
             Surface = Find("VSSurface"); Foliage = Find("VSFoliage"); Emissive = Find("VSUnlit"); Glass = Find("VSGlass");
-            Sky = Find("VSSky"); Plume = Find("VSPlume"); Tracks = Find("VSTracks"); Pulse = Find("VSPulse");
+            Sky = Find("VSSky"); Plume = Find("VSPlume"); Tracks = Find("VSTracks"); Pulse = Find("VSPulse"); Inlay = Find("VSInlay");
             Noise = Tex("noise_m");
 
             Concrete = Surf("concrete", 3.2f, new Color(1, 1, 1), grime: .9f);

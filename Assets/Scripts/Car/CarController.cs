@@ -5,7 +5,7 @@ namespace VoidStunts
     /// <summary>Inputs written by TouchInput each frame.</summary>
     public class CarInput
     {
-        public float steer, gas, brake, pitch, roll, spin; public bool boost, drift, @catch; public float hop;
+        public float steer, gas, brake, pitch, roll, spin; public bool boost, drift, @catch, settle; public float hop, kick;
         public Vector3 flick; // local angular impulse (rad/s): x pitch (+ front flip), y yaw (+ right), z roll (+ left)
     }
 
@@ -127,6 +127,7 @@ namespace VoidStunts
                 rb.AddForceAtPosition(wf * Fx + side * Fy, p);
             }
             grounded = g;
+            var n0 = Vector3.zero; foreach (var w in wheels) if (w.hit) n0 += w.n; n0 = n0.sqrMagnitude > 0 ? n0.normalized : up;
             if (drift && g >= 3) { float yr = Vector3.Dot(rb.angularVelocity, up), limY = 1.7f; if (Mathf.Abs(yr) > limY) rb.AddTorque(up * (-(yr - Mathf.Sign(yr) * limY) * IL.y * 14)); }
             // aero
             rb.AddForce(vel * (-.0012f * M * speed));
@@ -146,6 +147,8 @@ namespace VoidStunts
             else if (g >= 2) fuel = Mathf.Min(1, fuel + dt * .2f);
             // hop, flicks
             if (inp.hop > 0 && g >= 2 && !frozen) { rb.AddForce(up * inp.hop, ForceMode.VelocityChange); inp.hop = 0; } else if (g < 2) inp.hop = 0;
+            // slingshot out of a drift (one-thumb): a shove along the nose, levelled to the ground
+            if (inp.kick > 0) { if (g >= 2 && !frozen) { var kd = (fwd - n0 * Vector3.Dot(fwd, n0)).normalized; rb.AddForce(kd * inp.kick, ForceMode.VelocityChange); var av = rb.angularVelocity; rb.angularVelocity = av - up * Vector3.Dot(av, up) * .6f; } inp.kick = 0; }
             var wl = t.InverseTransformDirection(rb.angularVelocity);
             if (inp.flick.sqrMagnitude > 0)
             {
@@ -172,10 +175,38 @@ namespace VoidStunts
                 float dmp = inp.@catch ? 9 : .35f;
                 if (inp.pitch == 0) al.x -= wl.x * dmp; if (inp.spin == 0) al.y -= wl.y * dmp; if (inp.roll == 0) al.z -= wl.z * dmp;
                 rb.AddRelativeTorque(Vector3.Scale(al, IL));
+                if (inp.settle) Settle(dt);
             }
             else if (g > 0) rb.AddTorque(rb.angularVelocity * (-IL.y * .6f));
 
             foreach (var w in wheels) w.spin += (w.hit ? w.vlong : w.vlong * .98f) * dt / WR;
+        }
+
+
+        // ================================================================ LANDING ASSIST (one-thumb: thumb off the glass in the air)
+        // Momentum is kept while the ground is far. As it comes up (under ~0.85 s to impact) the car is eased onto its wheels:
+        // a fast rotation is let run until it's within ~110° of upright (so a flip is finished, never undone), then the body is
+        // steered to the ground's normal keeping its heading. It feels like the car "wants" to land clean.
+        float settleK;
+        void Settle(float dt)
+        {
+            var p = rb.position; var v = rb.linearVelocity;
+            if (!Physics.Raycast(p, Vector3.down, out var gh, 60, Mask, QueryTriggerInteraction.Ignore)) { settleK = 0; return; }
+            float h = Mathf.Max(0, gh.distance - .7f), vy = -v.y;
+            // time to touch: solve h = vy·t + ½gt²
+            float ttg = (-vy + Mathf.Sqrt(Mathf.Max(0, vy * vy + 2 * G * gravityScale * h))) / (G * gravityScale);
+            float want = Mathf.InverseLerp(.85f, .3f, ttg);
+            settleK = Mathf.MoveTowards(settleK, want, dt * 4);
+            if (settleK <= 0) return;
+            var n = gh.normal; var f = Vector3.ProjectOnPlane(transform.forward, n);
+            if (f.sqrMagnitude < .02f) f = Vector3.ProjectOnPlane(transform.up * -Mathf.Sign(Vector3.Dot(transform.forward, n)), n);
+            var tgt = Quaternion.LookRotation(f.normalized, n);
+            var d = tgt * Quaternion.Inverse(rb.rotation); d.ToAngleAxis(out float ang, out var axis); if (ang > 180) ang -= 360;
+            if (float.IsNaN(axis.x)) return;
+            var w = rb.angularVelocity;
+            if (Mathf.Abs(ang) > 110 && w.magnitude > 3.5f) return;   // still mid-flip: let it come round
+            var wWant = axis * (ang * Mathf.Deg2Rad * 6.5f);
+            rb.angularVelocity = Vector3.Lerp(w, wWant, 1 - Mathf.Exp(-dt * 10 * settleK));
         }
 
         // ================= FLIGHT MODE (manual: double-tap in the air) =================
