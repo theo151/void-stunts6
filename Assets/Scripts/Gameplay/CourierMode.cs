@@ -66,7 +66,7 @@ namespace VoidStunts
         public float Left => ride == null ? 0 : ride.limit - timer;
         public int Chapter(string id) => PlayerPrefs.GetInt("vs.cr.ch." + id, 0);
         bool CanFly => Level("launch") > 0 || Level("fins") > 0;
-        public static readonly (string name, string role, PersonLook look) MOSS = ("MOSS", "VINE YARD MECHANIC", new PersonLook { skin = new Color(.6f, .42f, .3f), hair = new Color(.3f, .55f, .3f), top = new Color(.33f, .4f, .26f), bottom = new Color(.2f, .2f, .22f), accent = new Color(.83f, 1f, 0f), hairStyle = 2, hat = 1, extra = 1 });
+        public static readonly (string name, string role, PersonLook look) MOSS = ("MOSS", "VINE YARD MECHANIC", new PersonLook { skin = new Color(.6f, .42f, .3f), hair = new Color(.3f, .55f, .3f), top = new Color(.33f, .4f, .26f), top2 = new Color(.85f, .8f, .7f), bottom = new Color(.33f, .4f, .26f), accent = new Color(.83f, 1f, 0f), hairStyle = 9, hat = 5, outfit = 5, prop = 10, brows = 2, idle = 0 });
 
         public CourierMode(Game game, CarController c, Scoring s, Level level, LevelContext context)
         {
@@ -152,7 +152,7 @@ namespace VoidStunts
                 int to = -1; for (int tries = 0; tries < 30; tries++) { int s = rng.Next(spots.Count); if (Reachable(s) && (spots[s].pos - at).magnitude > 110) { to = s; break; } }
                 if (to < 0) return;
                 var mood = (Cast.Mood)rng.Next(Tier >= 2 ? 5 : 4);
-                var look = PersonLook.Random(rng);
+                var look = PersonLook.Random(rng); look.idle = mood == Cast.Mood.Thrill ? 1 : mood == Cast.Mood.Nervous ? 2 : mood == Cast.Mood.Hurry ? 3 : mood == Cast.Mood.Stream ? 4 : 0; if (mood == Cast.Mood.Stream) look.prop = 2; if (mood == Cast.Mood.Nervous) look.brows = 1;
                 f = new Fare { name = Cast.Pick(Cast.FIRST, rng), role = Cast.Pick(Cast.WHO, rng), mood = mood, to = to, pos = at };
                 f.person = Person.Make(root, look, "Fare");
                 if (Tier >= 2 && rng.Next(5) == 0) f.cargo = CARGO[rng.Next(Mathf.Min(CARGO.Length, 2 + Tier))];
@@ -196,7 +196,7 @@ namespace VoidStunts
                 var f = waiting[i]; if (f == boarding) continue; f.age += dt; float d = (f.pos - pos).magnitude;
                 if (!f.Named && f.age > 90 && d > 260) { Remove(f); continue; }
                 var to = pos - f.pos; to.y = 0; if (d < 70 && to.sqrMagnitude > .1f) f.person.t.rotation = Quaternion.Slerp(f.person.t.rotation, Quaternion.LookRotation(to), 1 - Mathf.Exp(-dt * 4));
-                f.person.wave = Mathf.MoveTowards(f.person.wave, ride == null && d < 55 ? 1 : 0, dt * 3); f.person.Animate(time, dt);
+                f.person.lookAt = d < 60 ? pos + Vector3.up * .8f : (Vector3?)null; f.person.wave = Mathf.MoveTowards(f.person.wave, ride == null && d < 55 ? 1 : 0, dt * 3); if (d < 120) f.person.Animate(time, dt);
                 if (f.marker) { var gem = f.marker.transform.GetChild(1); gem.localPosition = new Vector3(0, 2.45f + Mathf.Sin(time * 2.2f + i) * .12f, 0); gem.localRotation = Quaternion.Euler(0, time * 90, 0); f.marker.SetActive(ride == null); }
                 bool near = d < 280; if (f.person.t.gameObject.activeSelf != near) f.person.t.gameObject.SetActive(near);
                 // pull up beside them and stop

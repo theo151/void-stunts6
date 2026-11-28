@@ -10,8 +10,9 @@ namespace VoidStunts
     /// Keyboard works in the editor. Distances are in points (iOS pt), not pixels.
     ///
     /// ONE THUMB (Settings.oneThumb) — "FLOW": one thumb anywhere on the screen does everything.
-    ///   GROUND  hold = drive · slide sideways = steer · pull down = brake · pull down and to a side at speed = drift
-    ///           push up = rocket · flick up and let go = hop · let a drift go = SLINGSHOT (the longer the drift, the bigger)
+    ///   GROUND  hold = drive · slide sideways = steer (gentle, rate-limited) · LET GO = brake to a stop · pull down = hard brake,
+    ///           then reverse · push up = rocket · flick up and let go = hop · hold full lock at speed = power-slide;
+    ///           straighten out of it = SLINGSHOT
     ///   AIR     drag up/down = flip · drag sideways = spin · stir in a circle = barrel roll · hold still = catch
     ///           LET GO = the car settles itself onto its wheels as the ground comes up (momentum is kept until then)
     ///   FLIGHT  double-tap in the air · drag to bank and climb · flick up = burst · let go = glide · double-tap to drop
@@ -25,9 +26,8 @@ namespace VoidStunts
         public readonly List<(List<Vector2> pts, float t)> streaks = new();
         const float GZ = 55;
         float burstT, driftT; bool wasAir, wasFlying; float ppp = 3;
-        // one thumb
-        const float OZ = 58, OMAX = 92; float oDrift, oStirT, oPrevAng, oRoll; bool oHadAng; public bool oneThumb; public float stir;
         public Thumb One { get { foreach (var t in thumbs.Values) return t; return null; } }
+
         public static float PointsPerPixel => 1f / Mathf.Max(1, (Screen.dpi > 0 ? Screen.dpi : 460) / 153f);
 
         void Start() { ppp = 1 / PointsPerPixel; }
@@ -109,7 +109,7 @@ namespace VoidStunts
         void Read(float dt)
         {
             if (oneThumb) { ReadOne(dt); return; }
-            var inp = car.inp; bool air = car.grounded == 0; inp.settle = false;
+            var inp = car.inp; bool air = car.grounded == 0; inp.settle = false; inp.oneThumb = false;
             Thumb L = null, R = null; foreach (var t in thumbs.Values) { if (t.left) L = t; else R = t; }
             // on take-off both thumbs re-anchor where they are — nothing rotates until you move on purpose
             if (air && !wasAir) foreach (var t in thumbs.Values) t.p0 = t.p;
@@ -132,81 +132,93 @@ namespace VoidStunts
             if (Input.GetKeyDown(KeyCode.F)) onDoubleTap?.Invoke();
         }
     
-        // ================================================================ ONE THUMB
-        /// <summary>Normalised thumb offset from its anchor (−1…1 each axis, y up). The anchor follows a thumb that runs past the ring.</summary>
-        Vector2 Off(Thumb t)
+        // ================================================================ ONE THUMB (v0.18 — calmer, reliable)
+        // Steering is gentle: full lock needs a long 80 pt slide, the response curve is soft near the middle, the wheel is
+        // rate-limited and speed takes the edge off it. Braking is never ambiguous: LET GO = brake to a stop; PULL DOWN = brake
+        // harder, then reverse once stopped (steering mirrors so the car goes where your thumb points). Drifting is no longer a
+        // gesture that can steal a brake — it happens on its own when you hold full lock at speed, and straightening out of a
+        // drift is the slingshot.
+        const float OZ = 80, OMAX = 140, AIRZ = 70; float oDrift, oStirT, oPrevAng, oRoll, oLock, oSteer; bool oHadAng; public bool oneThumb; public float stir;
+        /// <summary>Normalised thumb offset from its anchor (−1…1 per axis at the zone edge, y up). The anchor follows a thumb that runs far past the ring.</summary>
+        Vector2 Off(Thumb t, float zone)
         {
-            var d = t.p - t.p0;   // input points are y-up (Unity screen space)
+            var d = t.p - t.p0;
             if (d.magnitude > OMAX) { t.p0 = t.p - d.normalized * OMAX; d = t.p - t.p0; }
-            return new Vector2(Mathf.Clamp(d.x / OZ, -1.6f, 1.6f), Mathf.Clamp(d.y / OZ, -1.6f, 1.6f));
+            return new Vector2(Mathf.Clamp(d.x / zone, -1.4f, 1.4f), Mathf.Clamp(d.y / zone, -1.4f, 1.4f));
         }
-        static float Curve(float v, float dz = .1f) { float a = Mathf.Abs(v); if (a < dz) return 0; a = Mathf.Clamp01((a - dz) / (1 - dz)); return Mathf.Sign(v) * Mathf.Pow(a, 1.35f); }
+        static float Curve(float v, float dz = .1f, float pw = 1.7f) { float a = Mathf.Abs(v); if (a < dz) return 0; a = Mathf.Clamp01((a - dz) / (1 - dz)); return Mathf.Sign(v) * Mathf.Pow(a, pw); }
 
         void ReadOne(float dt)
         {
             var inp = car.inp; bool air = car.grounded == 0; var T = One;
-            if (air != wasAir && T != null) T.p0 = T.p;   // re-anchor on take-off and on landing: nothing carries over between ground and air
+            if (air != wasAir && T != null) T.p0 = T.p;   // re-anchor on take-off and on landing
             if (car.flying != wasFlying) { if (T != null) T.p0 = T.p; wasFlying = car.flying; }
             wasAir = air;
             burstT = Mathf.Max(0, burstT - dt);
-            var o = T != null ? Off(T) : Vector2.zero;
             float vFwd = Vector3.Dot(car.rb.linearVelocity, car.transform.forward);
-            inp.pitch = inp.roll = inp.spin = 0; inp.@catch = false; inp.drift = false; inp.brake = 0; inp.gas = 0; inp.boost = burstT > 0; inp.settle = false;
-            // keyboard still works alongside (editor)
+            inp.pitch = inp.roll = inp.spin = 0; inp.@catch = false; inp.drift = false; inp.brake = 0; inp.gas = 0; inp.boost = burstT > 0; inp.settle = false; inp.oneThumb = true;
             float kx = K(KeyCode.D) - K(KeyCode.A) + K(KeyCode.RightArrow) - K(KeyCode.LeftArrow);
             if (car.flying)
             {
-                inp.roll = Mathf.Clamp(Curve(o.x) + kx, -1, 1); inp.pitch = Mathf.Clamp(Curve(o.y), -1, 1);
+                var o = T != null ? Off(T, AIRZ) : Vector2.zero;
+                inp.roll = Mathf.Clamp(Curve(o.x, .12f, 1.5f) + kx, -1, 1); inp.pitch = Mathf.Clamp(Curve(o.y, .12f, 1.5f), -1, 1);
                 inp.gas = T != null ? 1 : 0; inp.steer = 0; oDrift = 0; stir = 0;
             }
             else if (air)
             {
-                stir = 0;
+                stir = 0; var o = T != null ? Off(T, AIRZ) : Vector2.zero;
                 if (T != null)
                 {
-                    // stirring: the offset's angle sweeping round fast = barrel roll; straight drags = flip (y) and spin (x)
                     float r = o.magnitude, ang = Mathf.Atan2(o.y, o.x);
-                    if (r > .45f)
+                    if (r > .5f)
                     {
-                        if (oHadAng) { float da = Mathf.DeltaAngle(oPrevAng * Mathf.Rad2Deg, ang * Mathf.Rad2Deg) * Mathf.Deg2Rad; float w = da / Mathf.Max(dt, 1e-4f); if (Mathf.Abs(w) > 3.2f) { oStirT = .22f; oRoll = Mathf.Lerp(oRoll, Mathf.Clamp(-w / 7f, -1, 1), .35f); } }
+                        if (oHadAng) { float da = Mathf.DeltaAngle(oPrevAng * Mathf.Rad2Deg, ang * Mathf.Rad2Deg) * Mathf.Deg2Rad; float w = da / Mathf.Max(dt, 1e-4f); if (Mathf.Abs(w) > 3.4f) { oStirT = .22f; oRoll = Mathf.Lerp(oRoll, Mathf.Clamp(-w / 7f, -1, 1), .35f); } }
                         oPrevAng = ang; oHadAng = true;
                     }
                     else oHadAng = false;
                     oStirT -= dt;
                     if (oStirT > 0) { inp.roll = oRoll; stir = Mathf.Abs(oRoll); }
-                    else { oRoll = 0; inp.pitch = Curve(o.y, .14f); inp.spin = Curve(o.x, .14f); }
+                    else { oRoll = 0; inp.pitch = Curve(o.y, .15f, 1.4f); inp.spin = Curve(o.x, .15f, 1.4f); }
                     var h = T.hist; float now = Now;
-                    bool still = (now - h[0].t > 150 || h.Count < 3) && (T.p - h[0].p).magnitude < 8 && r < .25f;
-                    inp.@catch = still;
+                    inp.@catch = (now - h[0].t > 150 || h.Count < 3) && (T.p - h[0].p).magnitude < 8 && r < .25f;
                     inp.gas = 1;
                 }
                 else { inp.settle = true; oHadAng = false; oStirT = 0; }
-                inp.steer = 0;
+                inp.steer = 0; oSteer = 0;
             }
             else
             {
-                stir = 0; oHadAng = false;
+                stir = 0; oHadAng = false; var o = T != null ? Off(T, OZ) : Vector2.zero;
+                float want = 0;
                 if (T != null)
                 {
-                    bool down = o.y < -.45f, up = o.y > .5f, side = Mathf.Abs(o.x) > .32f;
-                    inp.steer = Mathf.Clamp(Curve(o.x, .08f), -1, 1);
-                    if (down && side && vFwd > 8) { inp.drift = true; inp.gas = 1; }
-                    else if (down) inp.brake = 1;
+                    bool down = o.y < -.38f, up = o.y > .6f;
+                    float sp = Mathf.Abs(vFwd), tame = Mathf.Lerp(1f, .62f, Mathf.InverseLerp(10, 45, sp));   // speed takes the edge off
+                    want = Mathf.Clamp(Curve(o.x, .1f, 1.7f), -1, 1) * tame;
+                    if (down)
+                    {
+                        inp.brake = 1;                                  // hard brake; once stopped, keep holding to reverse
+                    }
                     else { inp.gas = 1; if (up) inp.boost = true; }
+                    // a power-slide when you hold (nearly) full lock at speed with the throttle on
+                    oLock = !down && Mathf.Abs(o.x) > .9f && vFwd > 16 ? oLock + dt : 0;
+                    if (oLock > .18f) { inp.drift = true; inp.gas = 1; }
                 }
-                else inp.steer = Mathf.MoveTowards(inp.steer, 0, dt * 6);
-                if (kx != 0) inp.steer = Mathf.Clamp(kx, -1, 1);
+                else if (vFwd > .6f) inp.brake = .55f;                   // let go = brake to a stop (never reverses)
+                if (kx != 0) want = Mathf.Clamp(kx, -1, 1);
+                // the wheel turns at a limited rate, and returns to centre a little faster than it leaves it
+                float rate = (Mathf.Abs(want) < Mathf.Abs(oSteer) ? 4.2f : 2.6f) * dt; oSteer = Mathf.MoveTowards(oSteer, want, rate); inp.steer = oSteer;
                 if (Input.GetKey(KeyCode.W) || Input.GetKey(KeyCode.UpArrow)) inp.gas = 1;
                 if (Input.GetKey(KeyCode.S) || Input.GetKey(KeyCode.DownArrow)) inp.brake = 1;
-                // SLINGSHOT: hold a drift, let it go, and the car is flung out of it
+                // SLINGSHOT: straighten out of a held drift and the car is flung out of it
                 bool drifting = car.drifting && car.grounded >= 3;
                 if (drifting) oDrift += dt;
                 else if (oDrift > 0)
                 {
-                    if (oDrift > .45f && !inp.drift && inp.brake == 0)
+                    if (oDrift > .45f && inp.brake < 1)
                     {
                         float k = Mathf.Clamp01((oDrift - .45f) / 1.6f);
-                        inp.kick = 3.5f + 6.5f * k; car.fuel = Mathf.Min(1, car.fuel + .1f + .15f * k);
+                        inp.kick = 3f + 5.5f * k; car.fuel = Mathf.Min(1, car.fuel + .1f + .15f * k);
                         onVerb?.Invoke("sling"); onSling?.Invoke(k);
                     }
                     oDrift = 0;

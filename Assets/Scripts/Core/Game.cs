@@ -34,7 +34,7 @@ namespace VoidStunts
 
             var cg = new GameObject("Camera"); cg.transform.SetParent(transform, false); camera3d = cg.AddComponent<Camera>(); cg.tag = "MainCamera";
             camera3d.nearClipPlane = .5f; camera3d.farClipPlane = 3400; // near .3: 3× more depth precision (WebGL has no reversed-Z)
-            camera3d.clearFlags = CameraClearFlags.Skybox; camera3d.allowHDR = true;
+            camera3d.clearFlags = CameraClearFlags.Skybox; camera3d.allowHDR = true; camera3d.cullingMask &= ~(1 << 30);   // layer 30 = the portrait studio
             var cd = camera3d.GetUniversalAdditionalCameraData(); cd.renderPostProcessing = true; cd.antialiasing = AntialiasingMode.SubpixelMorphologicalAntiAliasing; cd.antialiasingQuality = AntialiasingQuality.Medium;
             cg.AddComponent<AudioListener>();
 
@@ -58,7 +58,9 @@ namespace VoidStunts
             input.blocked = OverUI;
 
             atmos.Apply(Settings.atmos);
-            StartCoroutine(LoadLevel(Settings.level, () => ToMenu()));
+            // the menu is the workshop; a level is only built when you drive
+            Workshop.Build(transform, camera3d); Physics.SyncTransforms();
+            ToMenu();
         }
 
         static readonly System.Collections.Generic.List<UnityEngine.EventSystems.RaycastResult> hits = new();
@@ -71,14 +73,15 @@ namespace VoidStunts
         // ---------------- levels ----------------
         IEnumerator LoadLevel(int i, System.Action done)
         {
-            state = State.Loading; var L = Levels[i]; ui.Loading(true, "BUILDING " + L.Name + " · " + L.Blurb);
+            state = State.Loading; var L = Levels[i]; ui.Loading(true, L.Name + " · " + L.Blurb);
+            Workshop.SetActive(false);
             yield return null; yield return null;
             if (levelRoot) Destroy(levelRoot.gameObject);
             levelRoot = new GameObject("Level_" + L.Id).transform; levelRoot.SetParent(transform, false);
             veg = levelRoot.gameObject.AddComponent<Vegetation>(); veg.Init(camera3d, 7 + i);
             var amb = levelRoot.gameObject.AddComponent<Ambience>(); amb.Init(camera3d);
             ctx = new LevelContext { kit = new MeshKit(levelRoot), veg = veg, root = levelRoot, amb = amb, rng = new System.Random(1337 + i * 101) };
-            L.Build(ctx); ctx.kit.Build(true); Atmos.MistHOverride = L.MistHeight;
+            L.Build(ctx); ctx.kit.Build(true); Atmos.MistHOverride = L.MistHeight; Atmos.MistScale = L.MistScale; Atmos.MistHeightOverride = L.MistHeightOverride;
             atmos.Apply(L.Atmosphere >= 0 && !Settings.atmosPinned ? L.Atmosphere : Settings.atmos);
             Settings.ApplyQuality(veg);
             builtLevel = i; Physics.SyncTransforms();
@@ -92,26 +95,27 @@ namespace VoidStunts
         public void SelectLevel(int i)
         {
             if (state != State.Menu) return;
-            Settings.level = i; Settings.Save(); ui.RefreshMenu();
-            StartCoroutine(LoadLevel(Settings.level, () => ToMenu()));
+            Settings.level = i; Settings.Save(); ui.RefreshMenu();   // nothing is built until DRIVE
         }
-        public void CycleLevel(int d)
-        {
-            if (state != State.Menu) return;
-            Settings.level = (Settings.level + d + Levels.Length) % Levels.Length; Settings.Save(); ui.RefreshMenu();
-            StartCoroutine(LoadLevel(Settings.level, () => ToMenu()));
-        }
+        public void CycleLevel(int d) => SelectLevel((Settings.level + d + Levels.Length) % Levels.Length);
 
         // ---------------- flow ----------------
         public void ToMenu()
         {
-            state = State.Menu; paused = false; Time.timeScale = 1; input.active = false; cam.menu = true; car.frozen = true;
-            score = null; race = null; courier?.Dispose(); courier = null; looks.ResetLadder(); ui.ShowMenu();
-            if (ctx != null) { car.Place(ctx.spawn, ctx.spawnYaw, .9f); }
+            state = State.Menu; paused = false; Time.timeScale = 1; input.active = false; cam.menu = true; car.frozen = true; car.flying = false;
+            score = null; race = null; courier?.Dispose(); courier = null; looks.ResetLadder();
+            // into the workshop: the level sleeps, the car rolls onto the turntable, the lights come on
+            if (levelRoot) levelRoot.gameObject.SetActive(false);
+            Workshop.SetActive(true); car.PlaceExact(Workshop.O + new Vector3(0, .07f + .9f, 0), 200); tracks.ResetAll(); atmos.Interior();
+            ui.ShowMenu();
         }
         public void StartRun(bool free)
         {
-            if (builtLevel != Settings.level) { StartCoroutine(LoadLevel(Settings.level, () => StartRun(free))); return; }
+            if (builtLevel != Settings.level || levelRoot == null) { StartCoroutine(LoadLevel(Settings.level, () => StartRun(free))); return; }
+            // out of the workshop and into the level
+            Workshop.SetActive(false); levelRoot.gameObject.SetActive(true); var Lv = Levels[Settings.level];
+            Atmos.MistHOverride = Lv.MistHeight; Atmos.MistScale = Lv.MistScale; Atmos.MistHeightOverride = Lv.MistHeightOverride;
+            atmos.Apply(Lv.Atmosphere >= 0 && !Settings.atmosPinned ? Lv.Atmosphere : Settings.atmos); Physics.SyncTransforms();
             ui.free = free; paused = false; Time.timeScale = 1; input.oneThumb = Settings.oneThumb;
             car.Place(ctx.spawn, ctx.spawnYaw, .9f); car.fuel = 1; tracks.ResetAll(); cam.menu = false; cam.Snap(ctx.spawnYaw);
             foreach (var r in ctx.rings) { r.active = true; r.cool = 0; r.side = float.NaN; }
@@ -173,8 +177,8 @@ namespace VoidStunts
             ("hop", "LEFT THUMB · FLICK UP TO HOP"), ("flick", "IN THE AIR · SLIDE OR FLICK TO ROTATE · HOLD STILL TO CATCH"),
             ("flight", "IN THE AIR · DOUBLE-TAP TO FLY") };
         static readonly (string verb, string text)[] COACH1 = {
-            ("gas", "ONE THUMB · HOLD ANYWHERE TO DRIVE"), ("steer", "SLIDE SIDEWAYS TO STEER"), ("boost", "PUSH UP FOR ROCKET"),
-            ("drift", "PULL DOWN AND TO THE SIDE AT SPEED TO DRIFT"), ("sling", "LET GO OF A DRIFT · SLINGSHOT"), ("hop", "FLICK UP AND LET GO TO HOP"),
+            ("gas", "ONE THUMB · HOLD ANYWHERE TO DRIVE · LET GO TO BRAKE"), ("steer", "SLIDE SIDEWAYS TO STEER · GENTLY"), ("boost", "PUSH UP FOR ROCKET"),
+            ("drift", "HOLD FULL LOCK AT SPEED TO POWER-SLIDE"), ("sling", "STRAIGHTEN OUT OF THE SLIDE · SLINGSHOT"), ("hop", "FLICK UP AND LET GO TO HOP"),
             ("flick", "IN THE AIR · DRAG TO FLIP AND SPIN · STIR IN A CIRCLE TO ROLL"), ("settle", "LET GO IN THE AIR · THE CAR LANDS ITSELF"), ("flight", "IN THE AIR · DOUBLE-TAP TO FLY") };
         (string verb, string text)[] Coaches => Settings.oneThumb ? COACH1 : COACH;
         void CoachDone(string v) { var C = Coaches; if (coachStep < C.Length && C[coachStep].verb == v) { coachStep++; coachT = 0; } }
@@ -218,13 +222,13 @@ namespace VoidStunts
             }
             else { car.ClearEvents(); looks.Tick(dt, false, false, false, car.rb.position, null); }
             if (Input.GetKeyDown(KeyCode.Escape) || Input.GetKeyDown(KeyCode.P)) Pause(!paused);
-            if (state == State.Count) ui.Coach(Settings.coach ? (Settings.oneThumb ? "ONE THUMB · HOLD TO DRIVE · SLIDE TO STEER" : "TWO THUMBS · LEFT STEERS THE BODY · RIGHT IS POWER") : "");
+            if (state == State.Count) ui.Coach(Settings.coach ? (Settings.oneThumb ? "ONE THUMB · HOLD TO DRIVE · SLIDE TO STEER · LET GO TO BRAKE · PULL DOWN TO REVERSE" : "TWO THUMBS · LEFT STEERS THE BODY · RIGHT IS POWER") : "");
 
             // visual: wheels, steering, plume
             car.HubHeights(hubY, spin); previewBoost = Mathf.Max(0, previewBoost - dt);
             visual.Pose(hubY, spin, car.steerAngle, car.boosting || previewBoost > 0, car.inp.brake > 0, dt, car.flying);
             sound.Drive(car, state == State.Play || state == State.Free || state == State.Count);
-            fx.Tick(dt, ctx); if (builtLevel >= 0) Levels[builtLevel].Tick(dt);
+            if (state != State.Menu) { fx.Tick(dt, ctx); if (builtLevel >= 0) Levels[builtLevel].Tick(dt); }
         }
     }
 }

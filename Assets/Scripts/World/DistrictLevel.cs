@@ -20,6 +20,9 @@ namespace VoidStunts
         public override string Name => "LANTERN QUARTER";
         public override string Blurb => "COURIER CAREER · CANAL TOWN & LANTERN HILL";
         public override int Atmosphere => 5;
+        // a street-level district: the mist only pools in the canal and the far distance, so you can read the streets ahead
+        public override float MistScale => .22f;
+        public override float MistHeightOverride => -1;
         public override (string, string)[] Goals => new[] {
             ("crest", "FLY OFF THE HILL CREST"), ("hump", "CATCH AIR OFF A HUMPBACK BRIDGE"), ("drum", "RIDE UP THE DRUM"), ("flip", "LAND A FLIP OR ROLL"), ("air3", "3 SECONDS OF AIR"), ("rings", "FLY THROUGH 5 RINGS") };
 
@@ -28,7 +31,31 @@ namespace VoidStunts
         /// <summary>Sidewalk loops (people walk them; passengers wait on their kerbs).</summary>
         public readonly List<List<Vector3>> walkways = new();
         public override List<List<Vector3>> Walkways => walkways;
+        readonly List<MapShape> shapes = new(); List<Vector3> skywayCp;
+        public override List<MapShape> MapShapes => shapes;
+        void MapShapesBuild()
+        {
+            shapes.Clear(); void Add(int k, List<Vector2> p) => shapes.Add(new MapShape { kind = k, pts = p });
+            const float F = 2000;
+            Add(6, new List<Vector2> { new(-F, E), new(F, E), new(F, F), new(-F, F) }); Add(6, new List<Vector2> { new(-F, -F), new(F, -F), new(F, -E), new(-F, -E) });
+            Add(6, new List<Vector2> { new(-F, -E), new(-E, -E), new(-E, E), new(-F, E) }); Add(6, new List<Vector2> { new(E, -E), new(F, -E), new(F, E), new(E, E) });
+            for (int i = 0; i < 6; i++) for (int j = 0; j < 6; j++)
+            {
+                float x = B[i], z = B[j];
+                if (Mathf.Abs(z + 156) < 1 && Mathf.Abs(Mathf.Abs(x) - 52) < 1) continue;   // the plaza is drawn whole
+                bool park = Mathf.Abs(x + 52) < 1 && Mathf.Abs(z - 260) < 1;
+                Add(park ? 3 : j >= 3 ? 1 : 0, Level.RoundRect(x, z, BH, BH, 7));
+            }
+            Add(2, new List<Vector2> { new(-E, -CANAL), new(E, -CANAL), new(E, CANAL), new(-E, CANAL) });
+            foreach (var x in STREETS) Add(7, new List<Vector2> { new(x - 12, -CANAL - 1), new(x + 12, -CANAL - 1), new(x + 12, CANAL + 1), new(x - 12, CANAL + 1) });
+            Add(3, Level.RoundRect(0, -156, 92, BH, 7)); Add(2, Level.Circle(0, -156, 11, 24));
+            Add(4, Level.Circle(drumC.x, drumC.z, 35)); Add(0, Level.Circle(drumC.x, drumC.z, 20));
+            Add(4, Level.Circle(156, -156, 26)); Add(4, Level.RoundRect(-156, 260, 28, 28, 4)); Add(4, Level.RoundRect(260, 260, 20, 20, 4)); Add(4, Level.RoundRect(-52, 230, 12, 3, 2));
+            if (skywayCp != null) { var pl = new List<Vector2>(); foreach (var p in skywayCp) pl.Add(new Vector2(p.x, p.z)); shapes.Add(new MapShape { kind = 5, pts = pl, line = true, width = 16 }); }
+        }
         LevelContext C; MeshKit K;
+        // two neighbourhoods, two palettes: warm plaster and terracotta in canal town, blush and pale blue up on the hill
+        Material townA, townB, hillA, hillB, shopGlow; Material[] awnings;
         static readonly float[] B = { -260, -156, -52, 52, 156, 260 };
         static readonly float[] STREETS = { -312, -208, -104, 0, 104, 208, 312 };
         static readonly float[] HUMPS = { -312, -104, 208, 312 };
@@ -52,6 +79,12 @@ namespace VoidStunts
         public override void Build(LevelContext c)
         {
             C = c; K = c.kit; K.chunkSize = 130; c.extent = E + 6; spots.Clear(); walkways.Clear(); special.Clear();
+            townA = Lib.Surf("concrete", 3.2f, new Color(.95f, .86f, .76f), grime: .9f); townA.SetFloat("_Facade", 1);
+            townB = Lib.Surf("concrete", 3.2f, new Color(.78f, .58f, .48f), grime: .8f); townB.SetFloat("_Facade", 1);
+            hillA = Lib.Surf("concrete", 3.2f, new Color(.97f, .86f, .88f), grime: .6f); hillA.SetFloat("_Facade", 1);
+            hillB = Lib.Surf("concrete", 3.2f, new Color(.8f, .85f, .9f), grime: .6f); hillB.SetFloat("_Facade", 1);
+            shopGlow = Lib.Led(new Color(1f, .8f, .58f), 1.25f); shopGlow.name = "Shopfront";
+            awnings = new[] { Lib.Pink, Lib.Solid(new Color(.52f, .62f, .48f), .8f, 0), Lib.Solid(new Color(.9f, .86f, .78f), .8f, 0), Lib.Solid(new Color(.2f, .19f, .22f), .8f, 0), Lib.Solid(new Color(.86f, .5f, .32f), .8f, 0) };
             Ground(); Canal();
             // the stops (order matters: CourierMode's cast refers to these indices)
             Garage(-52, -52);                                   // 0
@@ -74,7 +107,7 @@ namespace VoidStunts
                 if (!special.Contains((i, j))) { if (j == 3) SlopeBlock(i); else Block(i, j); }
                 Walkway(i, j);
             }
-            Wires(); Stunts(); Life();
+            Wires(); Streetscape(); Stunts(); Life(); MapShapesBuild();
             c.spawn = new Vector3(-52, .4f, -78); c.spawnYaw = 0;
         }
         int Bi(float v) { for (int i = 0; i < 6; i++) if (Mathf.Abs(B[i] - v) < 1) return i; return -1; }
@@ -154,9 +187,10 @@ namespace VoidStunts
         }
 
         // ================================================================ buildings
-        void Tower(Vector3 b, float w, float d, float h, Quaternion q, int seed, bool ad = true)
+        void Tower(Vector3 b, float w, float d, float h, Quaternion q, int seed, bool ad = true, int shops = 15)
         {
-            var mat = seed % 3 == 1 ? Lib.FacadeDark : Lib.Facade;
+            bool hill = b.z > Z0; var mat = hill ? (seed % 2 == 0 ? hillA : hillB) : (seed % 3 == 1 ? townB : townA);
+            Shopfronts(b, w, d, q, seed, shops);
             K.ChamferBox(b + Vector3.up * (h / 2 + .2f), new Vector3(w / 2, h / 2, d / 2), q, .6f, mat, Lib.Moss, "roof", true, new FacadeParams(3.6f, 3.4f, seed, seed % 3));
             for (float y = 3.4f * 4; y < h - 2; y += 3.4f * 4)
             {
@@ -177,6 +211,20 @@ namespace VoidStunts
             var top = b + Vector3.up * (h + .2f);
             for (int k = 0; k < C.rng.Next(1, 3); k++) { var pc = top + q * new Vector3(C.R(-w / 3, w / 3), 0, C.R(-d / 3, d / 3)); float hh = C.R(5, 14); K.Cylinder(pc, .12f, pc.y + hh, pc.y, 6, Lib.Steel, null); K.Box(pc + Vector3.up * (hh + .2f), Vector3.one * .3f, Quaternion.identity, C.R() < .5f ? Lib.Beacon : Lib.Beacon2); }
             if (C.R() < .4f) C.veg.Add(Vegetation.Kind.Blossom, top + q * new Vector3(C.R(-w / 4, w / 4), 0, C.R(-d / 4, d / 4)), C.R(.6f, .9f));
+        }
+        /// <summary>Ground floors: a warm lit shop window on each street face and a slanted awning over it, in the district palette.</summary>
+        void Shopfronts(Vector3 b, float w, float d, Quaternion q, int seed, int mask)
+        {
+            for (int f = 0; f < 4; f++)
+            {
+                if ((mask & (1 << f)) == 0) continue;
+                var n = q * (f == 0 ? Vector3.forward : f == 1 ? Vector3.back : f == 2 ? Vector3.right : Vector3.left); var al = Vector3.Cross(Vector3.up, n);
+                float hn = f < 2 ? d / 2 : w / 2, span = (f < 2 ? w : d) - 3; if (span < 6) continue;
+                var fq = Quaternion.LookRotation(n);
+                K.Box(b + n * (hn + .07f) + Vector3.up * 1.75f, new Vector3(span / 2, 1.25f, .05f), fq, shopGlow);
+                for (float x = -span / 2 + 3; x < span / 2 - 1; x += 3.2f) K.Box(b + n * (hn + .14f) + al * x + Vector3.up * 1.75f, new Vector3(.06f, 1.3f, .05f), fq, Lib.Dark);
+                K.Box(b + n * (hn + .9f) + Vector3.up * 3.35f, new Vector3(span / 2 + .3f, .06f, .95f), fq * Quaternion.Euler(14, 0, 0), awnings[(seed + f) % awnings.Length]);
+            }
         }
         void Block(int i, int j)
         {
@@ -200,8 +248,8 @@ namespace VoidStunts
             {
                 float zc = rows[r], zLow = zc - 11, baseY = H(zLow) - .4f, rise = H(zc + 11) - baseY;
                 if (split)
-                    foreach (var sx in new[] { -1f, 1f }) Tower(new Vector3(x + sx * 19, baseY, zc), 32, 21, rise + C.R(6, 22), Quaternion.identity, seed + r * 2 + (sx > 0 ? 1 : 0), r == 1);
-                else Tower(new Vector3(x, baseY, zc), 70, 21, rise + C.R(6, 18), Quaternion.identity, seed + r, r == 0);
+                    foreach (var sx in new[] { -1f, 1f }) Tower(new Vector3(x + sx * 19, baseY, zc), 32, 21, rise + C.R(6, 22), Quaternion.identity, seed + r * 2 + (sx > 0 ? 1 : 0), r == 1, 2);
+                else Tower(new Vector3(x, baseY, zc), 70, 21, rise + C.R(6, 18), Quaternion.identity, seed + r, r == 0, 2);
                 // vines down the downhill face of each terrace
                 C.Drape(new Vector3(x - 34, H(zLow) + rise * .6f, zLow - 1), new Vector3(x + 34, H(zLow) + rise * .6f, zLow - 1), Vector3.back, .7f, rise * .55f, C.R(.8f, 1.05f));
             }
@@ -399,7 +447,7 @@ namespace VoidStunts
             const float Y = 18, O = 334;
             var cp = new List<Vector3> { new(0, .06f, -226), new(0, 1.5f, -246), new(0, 8, -276), new(0, 15, -302), new(-10, Y, -324), new(-40, Y, -O), new(-120, Y, -O), new(-220, Y, -O), new(-300, Y, -O), new(-324, Y, -324),
                 new(-O, Y, -300), new(-O, Y, -156), new(-O, Y, -40), new(-O, Y, 10), new(-O, 18.6f, 45), new(-O, 19.5f, 70), new(-O, 20.2f, 94) };
-            var F = Road(cp, 16, (i, n, sd) => i > n - 6 ? 0 : 1.05f, null, "skyway", false);
+            skywayCp = cp; var F = Road(cp, 16, (i, n, sd) => i > n - 6 ? 0 : 1.05f, null, "skyway", false);
             for (int i = 6; i < F.Count - 6; i += 15)
             {
                 var f = F[i]; float gy = GroundAt(f.p); if (f.p.y - 1.3f - gy < 3) continue;
@@ -462,6 +510,43 @@ namespace VoidStunts
             }
             // LANTERN ROW: the hill's brow street strung end to end with lanterns
             for (float x = -338; x <= 338; x += 26) { if (NearStreet(x, 14)) continue; C.Wire(new Vector3(x, HILL + 8, 92.5f), new Vector3(x + 6, HILL + 8, 115.5f), 1.6f, true); }
+        }
+        /// <summary>
+        /// The intentional bits: THE GRAND AXIS (street x = 0) — blossom trees in pairs from Lantern Plaza to the canal and up the
+        /// hill, crowned at the crest by the LANTERN GATE, which you can see from the plaza; lantern posts in a steady rhythm along
+        /// the main streets; and LANTERN ROW strung end to end.
+        /// </summary>
+        void Streetscape()
+        {
+            // the axis: paired blossoms every 20 m on both kerbs
+            for (float z = -300; z < 340; z += 20)
+            {
+                if (Mathf.Abs(z) < CANAL + 6 || (z > -200 && z < -112) || (z > 88 && z < 120)) continue;
+                foreach (var sx in new[] { -1f, 1f }) C.veg.Add(Vegetation.Kind.Blossom, new Vector3(sx * 15.5f, H(z) + .2f, z), C.R(.85f, 1.05f));
+            }
+            // THE LANTERN GATE at the crest of the axis
+            float gz = Z1 + 1;
+            foreach (var sx in new[] { -1f, 1f })
+            {
+                K.ChamferBox(new Vector3(sx * 14.2f, HILL + 7, gz), new Vector3(.85f, 7, .85f), Quaternion.identity, .2f, Lib.Pink, Lib.Pink, "gate", false);
+                K.ChamferBox(new Vector3(sx * 14.2f, HILL + .6f, gz), new Vector3(1.2f, .6f, 1.2f), Quaternion.identity, .15f, Lib.ConcreteWarm, Lib.ConcreteWarm, "gate", false);
+            }
+            K.ChamferBox(new Vector3(0, HILL + 14.6f, gz), new Vector3(18.5f, .6f, 1.1f), Quaternion.identity, .2f, Lib.Pink, Lib.Moss, null, false);
+            K.Box(new Vector3(0, HILL + 12.4f, gz), new Vector3(15, .35f, .6f), Quaternion.identity, Lib.Pink);
+            K.Strip(new Vector3(-16, HILL + 13.9f, gz - 1.15f), new Vector3(16, HILL + 13.9f, gz - 1.15f), Vector3.back, .22f, .05f, Lib.LedWarm);
+            for (int k = 0; k < 5; k++) { float x = -9 + k * 4.5f; K.Box(new Vector3(x, HILL + 11.4f, gz), new Vector3(.01f, .6f, .01f), Quaternion.identity, Lib.Dark); K.ChamferBox(new Vector3(x, HILL + 10.5f, gz), new Vector3(.45f, .6f, .45f), Quaternion.identity, .15f, Lib.LedWarm, Lib.LedWarm, null, false); }
+            C.Drape(new Vector3(-18, HILL + 15.2f, gz - 1.2f), new Vector3(18, HILL + 15.2f, gz - 1.2f), Vector3.back, .75f, 6, .8f);
+            // lantern posts: a steady 26 m rhythm on both kerbs of the main streets
+            void Post(Vector3 p)
+            {
+                K.Cylinder(p, .1f, p.y + 5.4f, p.y, 6, Lib.Dark, null, "post", false);
+                K.Box(p + new Vector3(0, 5.4f, 0), new Vector3(.08f, .06f, .08f), Quaternion.identity, Lib.Dark);
+                K.ChamferBox(p + new Vector3(0, 5.85f, 0), new Vector3(.28f, .38f, .28f), Quaternion.identity, .1f, Lib.LedWarm, Lib.Dark, null, false);
+            }
+            foreach (var z in new[] { -104f, 104f, 208f })
+                for (float x = -338; x <= 338; x += 26) { if (NearStreet(x, 16)) continue; foreach (var sd in new[] { -1f, 1f }) Post(new Vector3(x, H(z + sd * 13.3f) + .2f, z + sd * 13.3f)); }
+            foreach (var x in new[] { -208f, 208f })
+                for (float z = -338; z <= 338; z += 26) { if (Mathf.Abs(z) < CANAL + 8 || Mathf.Abs(Mathf.Abs(z) - 104) < 16 || Mathf.Abs(z - 208) < 16 || Mathf.Abs(z + 208) < 16) continue; foreach (var sd in new[] { -1f, 1f }) Post(new Vector3(x + sd * 13.3f, H(z) + .2f, z)); }
         }
         void Stunts()
         {

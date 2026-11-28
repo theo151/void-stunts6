@@ -5,7 +5,7 @@ namespace VoidStunts
     /// <summary>Inputs written by TouchInput each frame.</summary>
     public class CarInput
     {
-        public float steer, gas, brake, pitch, roll, spin; public bool boost, drift, @catch, settle; public float hop, kick;
+        public float steer, gas, brake, pitch, roll, spin; public bool boost, drift, @catch, settle, oneThumb; public float hop, kick;
         public Vector3 flick; // local angular impulse (rad/s): x pitch (+ front flip), y yaw (+ right), z roll (+ left)
     }
 
@@ -58,6 +58,12 @@ namespace VoidStunts
             rb.solverIterations = 10;
         }
 
+        /// <summary>Put the car down at an exact height (no ground search) — used on the workshop turntable.</summary>
+        public void PlaceExact(Vector3 p, float yawDeg)
+        {
+            rb.position = p; rb.rotation = Quaternion.Euler(0, yawDeg, 0); transform.SetPositionAndRotation(p, rb.rotation);
+            rb.linearVelocity = Vector3.zero; rb.angularVelocity = Vector3.zero; steerAngle = 0; fuel = 1;
+        }
         public void Place(Vector3 pos, float yawDeg, float lift = .9f)
         {
             var p = pos; if (Physics.Raycast(pos + Vector3.up * 60, Vector3.down, out var hit, 400, Mask, QueryTriggerInteraction.Ignore)) p.y = hit.point.y;
@@ -76,7 +82,7 @@ namespace VoidStunts
             steerAngle += Mathf.Clamp(tgt - steerAngle, -rate, rate);
             bool boostOn = inp.boost && fuel > 0 && !frozen;
             float throttle = frozen ? 0 : Mathf.Max(inp.gas, boostOn ? 1 : 0);
-            bool drift = !frozen && ((inp.brake > 0 && Mathf.Abs(inp.steer) > .3f && vFwd > 9) || (inp.drift && vFwd > 7));
+            bool drift = !frozen && ((!inp.oneThumb && inp.brake > 0 && Mathf.Abs(inp.steer) > .3f && vFwd > 9) || (inp.drift && vFwd > 7));   // one-thumb braking never turns into a drift
             drifting = drift;
 
             // suspension
@@ -116,8 +122,8 @@ namespace VoidStunts
                 float Fy = Mathf.Clamp(-vs * (M / 4) / dt * .5f, -maxF, maxF), Fx;
                 float drive = driveScale * 13 * Mathf.Pow(Mathf.Max(0, 1 - Mathf.Max(0, vFwd) / 34), .62f);
                 if (drift) Fx = (w.front ? 0 : 1) * Mathf.Max(throttle, .85f) * drive * M / 2;
-                else if (inp.brake > 0 && !frozen && vFwd > 1.2f) Fx = -Mathf.Sign(vl) * Mathf.Min(18 * M / 4, Mathf.Abs(vl) * (M / 4) / dt * .5f);
-                else if (inp.brake > 0 && !frozen && vFwd > -8) Fx = -7 * M / 4;
+                else if (inp.brake > 0 && !frozen && vFwd > 1.2f) Fx = -Mathf.Sign(vl) * Mathf.Min(18 * M / 4, Mathf.Abs(vl) * (M / 4) / dt * .5f) * Mathf.Clamp01(inp.brake);
+                else if (inp.brake >= 1 && !frozen && vFwd > -8) Fx = -7 * M / 4;
                 else if (throttle > 0) Fx = throttle * drive * M / 4;
                 else Fx = -Mathf.Sign(vl) * Mathf.Min(1.2f * M / 4, Mathf.Abs(vl) * (M / 4) / dt * .5f);
                 Fx -= vl * M * .01f;

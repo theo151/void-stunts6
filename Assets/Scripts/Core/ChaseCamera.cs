@@ -7,7 +7,8 @@ namespace VoidStunts
     {
         public Camera cam; public CarController car;
         Vector3 head = Vector3.forward, pos; float fov = 62, shake, fovKick, orbit = .7f, menuLift;
-        public bool menu = true; public bool sheetOpen;
+        public bool menu = true; public bool sheetOpen; public float orbitVel = .07f;
+        public void Spin(float d) { orbitVel = Mathf.Clamp(orbitVel + d, -2.5f, 2.5f); }
 
         public void Kick() => fovKick = 1;
         public void Shake(float s) => shake = Mathf.Max(shake, s);
@@ -21,14 +22,15 @@ namespace VoidStunts
             var t = car.transform; var c = t.position; bool portrait = cam.aspect < 1;
             if (menu)
             {
-                orbit += dt * .06f; menuLift = Mathf.Lerp(menuLift, sheetOpen ? 1 : 0, 1 - Mathf.Exp(-dt * 5));
-                float r = portrait ? 11.2f : 9.2f, s = Mathf.Sin(orbit), co = Mathf.Cos(orbit);
-                cam.transform.position = new Vector3(c.x + s * r, c.y + 1.7f + menuLift * .4f, c.z + co * r);
-                float side = portrait ? 0 : 2.4f - menuLift * 1.2f, drop = portrait ? .95f + menuLift * 1.55f : .25f;
-                // landscape: aim to the right of the car so it sits in the left column
+                // the workshop: a slow orbit round the turntable (a drag on the background spins it), pulled in close for the garage
+                orbitVel = Mathf.Lerp(orbitVel, .07f, 1 - Mathf.Exp(-dt * .8f)); orbit += dt * orbitVel;
+                menuLift = Mathf.Lerp(menuLift, sheetOpen ? 1 : 0, 1 - Mathf.Exp(-dt * 4));
+                float r = portrait ? Mathf.Lerp(7.6f, 6.3f, menuLift) : Mathf.Lerp(6.6f, 5.6f, menuLift), s = Mathf.Sin(orbit), co = Mathf.Cos(orbit);
+                cam.transform.position = new Vector3(c.x + s * r, c.y + (portrait ? 1.35f : 1.05f) + menuLift * .35f, c.z + co * r);
+                float side = portrait ? 0 : 1.7f, drop = portrait ? Mathf.Lerp(1.55f, 2.05f, menuLift) : .2f;
                 var right = new Vector3(co, 0, -s);
                 cam.transform.LookAt(new Vector3(c.x, c.y - drop, c.z) - right * side);
-                cam.fieldOfView = portrait ? 52 : 36;
+                cam.fieldOfView = portrait ? 56 : 38;
                 return;
             }
             var vel = car.rb.linearVelocity; float speed = vel.magnitude;

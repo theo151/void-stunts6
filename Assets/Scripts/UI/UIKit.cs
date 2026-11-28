@@ -10,8 +10,9 @@ namespace VoidStunts
         public static Font Mono, MonoBold, Wide;
         public static readonly Color Paper = new(.957f, .953f, .937f, .86f), Ink = new(.071f, .075f, .078f, 1), InkSoft = new(.071f, .075f, .078f, .55f),
             Volt = new(.831f, 1, 0, 1), Red = new(1, .1f, .1f, 1), White = new(.97f, .965f, .95f, 1), Glass = new(.07f, .075f, .08f, .5f);
-        static Sprite pill, round, dot, ring;
+        static Sprite pill, round, dot, ring, soft, frame, pillFrame, glow;
         public static Sprite PillSprite => pill; public static Sprite CardSprite => round; public static Sprite DotSprite => dot; public static Sprite RingSprite => ring;
+        public static Sprite SoftSprite => soft; public static Sprite FrameSprite => frame; public static Sprite PillFrame => pillFrame; public static Sprite GlowSprite => glow;
 
         public static void Init()
         {
@@ -19,6 +20,8 @@ namespace VoidStunts
             if (Mono == null) Mono = Font.CreateDynamicFontFromOSFont("Menlo", 16); if (MonoBold == null) MonoBold = Mono; if (Wide == null) Wide = MonoBold;
             pill = RoundSprite(64, 32, 2); round = RoundSprite(64, 10, 1.5f); dot = RoundSprite(32, 16, 0);   // one 10-unit corner radius for every panel and button
             ring = RoundSprite(64, 32, 3, true);
+            soft = RoundSprite(64, 16, 1.5f); frame = RoundSprite(64, 16, 1.5f, true); pillFrame = RoundSprite(64, 32, 1.5f, true);
+            glow = GlowTex(64);
         }
 
         /// <summary>A 9-sliced anti-aliased rounded-rect sprite (corner radius r px of a size×size texture).</summary>
@@ -30,7 +33,7 @@ namespace VoidStunts
             {
                 float qx = Mathf.Abs(x + .5f - h) - (h - r), qy = Mathf.Abs(y + .5f - h) - (h - r);
                 float d = new Vector2(Mathf.Max(qx, 0), Mathf.Max(qy, 0)).magnitude + Mathf.Min(Mathf.Max(qx, qy), 0) - r;
-                float a = Mathf.Clamp01(.5f - d / Mathf.Max(1, aa)); if (hollow) a *= Mathf.Clamp01(.5f + (d + 3) / Mathf.Max(1, aa));
+                float a = Mathf.Clamp01(.5f - d / Mathf.Max(1, aa)); if (hollow) a *= Mathf.Clamp01(.5f + (d + (r >= 32 ? 3 : 2)) / Mathf.Max(1, aa));
                 px[y * size + x] = new Color32(255, 255, 255, (byte)(a * 255));
             }
             t.SetPixels32(px); t.Apply(false, true);
@@ -38,6 +41,14 @@ namespace VoidStunts
             return Sprite.Create(t, new Rect(0, 0, size, size), new Vector2(.5f, .5f), 100, 0, SpriteMeshType.FullRect, new Vector4(b, b, b, b));
         }
 
+        /// <summary>A soft radial glow (for shadows behind floating panels and light behind buttons).</summary>
+        static Sprite GlowTex(int size)
+        {
+            var t = new Texture2D(size, size, TextureFormat.RGBA32, false) { filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp }; var px = new Color32[size * size]; float h = size / 2f;
+            for (int y = 0; y < size; y++) for (int x = 0; x < size; x++) { float d = new Vector2(x + .5f - h, y + .5f - h).magnitude / h; float a = Mathf.Clamp01(1 - d); a = a * a * (3 - 2 * a); px[y * size + x] = new Color32(255, 255, 255, (byte)(a * 255)); }
+            t.SetPixels32(px); t.Apply(false, true); float b = h - 1;
+            return Sprite.Create(t, new Rect(0, 0, size, size), new Vector2(.5f, .5f), 100, 0, SpriteMeshType.FullRect, new Vector4(b, b, b, b));
+        }
         public static Canvas MakeCanvas(Transform parent, out RectTransform safe)
         {
             var go = new GameObject("UI", typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster)); go.transform.SetParent(parent, false);

@@ -54,12 +54,17 @@ namespace VoidStunts
             }
             foreach (var p in ctx.pads)
             {
-                p.ok = Mathf.MoveTowards(p.ok, 1, dt * 2.5f); p.fired = Mathf.Max(0, p.fired - dt * 2);
-                var m = p.mr.sharedMaterial; bool launch = p.target.HasValue;
-                if (p.locked) { m.SetFloat("_Intensity", .3f); m.SetFloat("_Speed", .2f); continue; }
-                m.SetFloat("_Intensity", (launch ? 1.8f : 1.5f) + p.fired * 4); m.SetFloat("_Speed", 1 + p.fired * 3);
-                var on = launch ? new Color(1f, .5f, .72f) : new Color(1f, .78f, .55f);
-                m.SetColor("_BaseColor", Color.Lerp(new Color(.55f, .35f, .35f), on, p.ok));
+                p.ok = Mathf.MoveTowards(p.ok, 1, dt * 2.5f); p.fired = Mathf.Max(0, p.fired - dt * 1.5f);
+                bool launch = p.target.HasValue; int n = p.lights.Count;
+                var on = launch ? new Color(1f, .5f, .72f) : new Color(1f, .76f, .5f); var col = Color.Lerp(new Color(.6f, .3f, .3f), on, p.ok);
+                for (int i = 0; i < n; i++)
+                {
+                    var m = p.lights[i];
+                    if (p.locked) { m.SetFloat("_Intensity", .25f); m.SetColor("_BaseColor", new Color(.5f, .45f, .5f)); continue; }
+                    // a pulse running forward along the bars (outward on a launch pad); much brighter for a moment after it fires
+                    float ph = Mathf.Repeat(time * (launch ? .7f : 1.4f) - i / (float)n, 1f), wave = Mathf.Exp(-ph * 7f);
+                    m.SetFloat("_Intensity", .9f + wave * 2.4f + p.fired * 4); m.SetColor("_BaseColor", col);
+                }
             }
         }
     }

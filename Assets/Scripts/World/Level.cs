@@ -4,8 +4,10 @@ using UnityEngine;
 namespace VoidStunts
 {
     public class Ring { public Vector3 c, n; public float r; public bool active = true; public float cool, flash, side = float.NaN; public Transform t; public Material led; }
-    public class Pad { public Vector3 c, d; public float w = 6, l = 11, v = 30, cool, fired; public MeshRenderer mr; public float ok = 1; public Vector3? target; public float apex = 8; public bool locked; }
+    public class Pad { public Vector3 c, d; public float w = 6, l = 11, v = 30, cool, fired; public MeshRenderer mr; public float ok = 1; public Vector3? target; public float apex = 8; public bool locked; public readonly List<Material> lights = new(); }
     /// <summary>A courier stop: where a client lives or a parcel waits. 'how' tells the player how to get there.</summary>
+    /// <summary>A flat shape for the vector minimap (world x,z metres). kind: 0 town block · 1 hill block · 2 water · 3 park · 4 landmark · 5 elevated road · 6 void · 7 street.</summary>
+    public class MapShape { public int kind; public List<Vector2> pts; public bool line; public float width; }
     public class CourierSpot { public string name, how; public Vector3 pos; public float radius = 9; public bool garage; public Vector3? approach; }
     public class AirInfo { public float t, pitch, yaw, roll, maxY; public Vector3 start; public bool crashed; public int rings; }
 
@@ -63,29 +65,40 @@ namespace VoidStunts
             if (vines) foreach (var sd in new[] { -1f, 1f }) if (R() < .75f) veg.AddCurtain(rng.Next(2) == 0 ? 3 : 0, centre + Vector3.up * (h / 2 + .6f) + r * sd * (width / 2 - R(0, 3)) + facing * .7f, Mathf.Atan2(facing.x, facing.z) * Mathf.Rad2Deg, R(.6f, .9f));
         }
 
-        static Material inlayStrip, inlayLaunch;
-        /// <summary>A speed strip: hairlines of warm light inlaid flush in the road inside a slim steel frame.</summary>
+        static Material padPlate;
+        /// <summary>A speed strip: a flush dark plate in a slim steel frame with six warm light bars that run forward in sequence.</summary>
         public void AddPad(Vector3 c, Vector3 dir, float v = 30)
         {
             var pad = new Pad { c = c, d = new Vector3(dir.x, 0, dir.z).normalized, v = v };
-            var m = new Material(Lib.Inlay) { name = "SpeedStrip" }; m.SetColor("_BaseColor", new Color(1f, .78f, .55f)); m.SetFloat("_Mode", 0); m.SetFloat("_Intensity", 1.6f);
-            var go = Geo.Obj("Pad", root, QuadMesh(pad.w, pad.l), m, c + Vector3.up * .035f, default, false);
-            go.transform.rotation = Quaternion.LookRotation(pad.d, Vector3.up);
-            var r = Vector3.Cross(Vector3.up, pad.d);
-            foreach (var sd in new[] { -1f, 1f }) kit.Box(c + r * sd * (pad.w / 2 + .12f) + Vector3.up * .02f, new Vector3(.08f, .03f, pad.l / 2 + .2f), Quaternion.LookRotation(pad.d), Lib.Steel, Lib.Steel);
-            foreach (var sd in new[] { -1f, 1f }) kit.Box(c + pad.d * sd * (pad.l / 2 + .12f) + Vector3.up * .02f, new Vector3(pad.w / 2 + .2f, .03f, .08f), Quaternion.LookRotation(pad.d), Lib.Steel, Lib.Steel);
-            pad.mr = go.GetComponent<MeshRenderer>(); pads.Add(pad);
+            padPlate ??= Lib.Solid(new Color(.06f, .058f, .065f), .18f, .2f);
+            var q = Quaternion.LookRotation(pad.d, Vector3.up); var r = Vector3.Cross(Vector3.up, pad.d);
+            kit.Box(c + Vector3.up * .02f, new Vector3(pad.w / 2, .02f, pad.l / 2), q, padPlate, padPlate);
+            foreach (var sd in new[] { -1f, 1f }) kit.Box(c + r * sd * (pad.w / 2 + .1f) + Vector3.up * .025f, new Vector3(.1f, .025f, pad.l / 2 + .2f), q, Lib.Steel, Lib.Steel);
+            foreach (var sd in new[] { -1f, 1f }) kit.Box(c + pad.d * sd * (pad.l / 2 + .1f) + Vector3.up * .025f, new Vector3(pad.w / 2 + .2f, .025f, .1f), q, Lib.Steel, Lib.Steel);
+            var bar = Geo.Box(pad.w * .78f, .02f, .16f);
+            for (int i = 0; i < 6; i++)
+            {
+                var m = new Material(Lib.LedWarm) { name = "PadBar" }; m.SetFloat("_FarDim", .5f); pad.lights.Add(m);
+                var go = Geo.Obj("PadBar", root, bar, m, c + pad.d * (-pad.l / 2 + 1 + i * (pad.l - 2) / 5f) + Vector3.up * .045f, default, false); go.transform.rotation = q;
+                if (i == 0) pad.mr = go.GetComponent<MeshRenderer>();
+            }
+            pads.Add(pad);
         }
         /// <summary>A sky-launch pad: fires the car on a ballistic arc that lands on <paramref name="target"/> (peaking <paramref name="apex"/> m above the higher end).</summary>
         public void AddLaunch(Vector3 c, Vector3 target, float apex = 8)
         {
             var d = target - c; d.y = 0; var pad = new Pad { c = c, d = d.normalized, v = 0, target = target, apex = apex, w = 8, l = 8 };
-            var m = new Material(Lib.Inlay) { name = "LaunchPad" }; m.SetColor("_BaseColor", new Color(1f, .5f, .72f)); m.SetFloat("_Mode", 1); m.SetFloat("_Intensity", 1.8f);
-            var go = Geo.Obj("Launch", root, QuadMesh(9, 9), m, c + Vector3.up * .035f, default, false);
-            go.transform.rotation = Quaternion.LookRotation(pad.d, Vector3.up);
-            var ring = new List<Vector3>(); for (int i = 0; i <= 48; i++) { float a = i / 48f * Mathf.PI * 2; ring.Add(c + new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a)) * 4.75f + Vector3.up * .04f); }
-            kit.Tube(ring, .07f, 6, Lib.Steel);
-            pad.mr = go.GetComponent<MeshRenderer>(); pads.Add(pad);
+            padPlate ??= Lib.Solid(new Color(.06f, .058f, .065f), .18f, .2f);
+            kit.Cylinder(c, 4.7f, c.y + .04f, c.y - .05f, 48, padPlate, padPlate, null, false);
+            var ring = new List<Vector3>(); for (int i = 0; i <= 64; i++) { float a = i / 64f * Mathf.PI * 2; ring.Add(c + new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a)) * 4.75f + Vector3.up * .04f); }
+            kit.Tube(ring, .08f, 6, Lib.Steel);
+            foreach (var rr in new[] { 1.2f, 2.4f, 3.6f })
+            {
+                var m = new Material(Lib.LedPink) { name = "LaunchRing" }; m.SetFloat("_FarDim", .5f); pad.lights.Add(m);
+                var go = Geo.Obj("LaunchRing", root, Geo.Torus(rr, .05f, 4, 64), m, c + Vector3.up * .06f, new Vector3(Mathf.PI / 2, 0, 0), false);
+                if (pad.mr == null) pad.mr = go.GetComponent<MeshRenderer>();
+            }
+            pads.Add(pad);
         }
         static Mesh QuadMesh(float w, float l)
         {
@@ -161,11 +174,24 @@ namespace VoidStunts
         public virtual float FallY => -1e9f;
         /// <summary>Overrides the atmosphere's low-mist height (a cloud sea), 0 = keep.</summary>
         public virtual float MistHeight => 0;
+        /// <summary>Street-level visibility: scales the atmosphere's height mist and fog; NaN keeps the preset's mist height.</summary>
+        public virtual float MistScale => 1;
+        public virtual float MistHeightOverride => float.NaN;
         /// <summary>Courier career levels list their stops (spot 0 is the garage).</summary>
         public virtual List<CourierSpot> Spots => null;
         public bool IsCourier => Spots != null;
         /// <summary>Sidewalk loops for pedestrians and kerbside fares (null = no people).</summary>
         public virtual List<List<Vector3>> Walkways => null;
+        /// <summary>Clean vector geometry for the minimap (null = use the baked raster).</summary>
+        public virtual List<MapShape> MapShapes => null;
+        public static List<Vector2> RoundRect(float cx, float cz, float hw, float hh, float r)
+        {
+            var l = new List<Vector2>(); r = Mathf.Min(r, Mathf.Min(hw, hh));
+            var cs = new[] { new Vector2(cx + hw - r, cz + hh - r), new Vector2(cx - hw + r, cz + hh - r), new Vector2(cx - hw + r, cz - hh + r), new Vector2(cx + hw - r, cz - hh + r) };
+            for (int k = 0; k < 4; k++) for (int i = 0; i <= 4; i++) { float a = (k * 90 + i * 22.5f) * Mathf.Deg2Rad; l.Add(cs[k] + new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * r); }
+            return l;
+        }
+        public static List<Vector2> Circle(float cx, float cz, float r, int n = 28) { var l = new List<Vector2>(); for (int i = 0; i < n; i++) { float a = i / (float)n * Mathf.PI * 2; l.Add(new Vector2(cx + Mathf.Cos(a) * r, cz + Mathf.Sin(a) * r)); } return l; }
         public abstract (string id, string text)[] Goals { get; }
         public virtual bool Gap(AirInfo a, Vector3 landPos) => false;
         /// <summary>A named landing (e.g. a race shortcut): returns a goal id or null.</summary>

@@ -24,7 +24,7 @@ namespace VoidStunts
         };
         static Color H(string h) { ColorUtility.TryParseHtmlString(h, out var c); return c; }
 
-        public Light sun; public Material sky; public int current = 1; public static float Rain, MistHOverride;
+        public Light sun; public Material sky; public int current = 1; public static float Rain, MistHOverride; public static float MistScale = 1, MistHeightOverride = float.NaN;   // per-level street-level visibility
         ReflectionProbe probe; VolumeProfile profile; Bloom bloom; ColorAdjustments color; Vignette vig;
 
         public void Init()
@@ -49,6 +49,13 @@ namespace VoidStunts
             vig = profile.Add<Vignette>(true); vig.intensity.Override(.18f); vig.smoothness.Override(.5f);
         }
 
+        /// <summary>Indoors (the workshop): the sun is a faint glow through the window, no fog, no mist.</summary>
+        public void Interior()
+        {
+            var p = PRESETS[current];
+            sun.intensity = p.sunI * .18f; RenderSettings.fogDensity = 0; Shader.SetGlobalVector("_VS_Mist", Vector4.zero); Rain = 0; Shader.SetGlobalFloat("_VS_Wet", 0);
+            color.postExposure.Override(p.exposure + .15f); bloom.intensity.Override(.75f);
+        }
         public void Apply(int i)
         {
             current = i; var p = PRESETS[i]; Rain = p.rain; Shader.SetGlobalFloat("_VS_Wet", p.rain);
@@ -58,7 +65,8 @@ namespace VoidStunts
             RenderSettings.fogColor = p.fog; RenderSettings.fogDensity = p.fogDensity;
             Shader.SetGlobalFloat("_VS_WindowGlow", p.windowGlow);
             // low valley mist: glowing haze pooled below the decks (VSLooks), lit by the horizon colour
-            Shader.SetGlobalVector("_VS_Mist", MistHOverride > 0 ? new Vector4(Mathf.Max(p.mist, .02f), MistHOverride, 16, 0) : new Vector4(p.mist, p.mistH, 11, 0)); Shader.SetGlobalColor("_VS_MistC", Color.Lerp(p.fog, p.hor, .55f) * 1.08f); Shader.SetGlobalColor("_VS_WindowTint", p.windowTint);
+            Shader.SetGlobalVector("_VS_Mist", MistHOverride > 0 ? new Vector4(Mathf.Max(p.mist, .02f), MistHOverride, 16, 0) : new Vector4(p.mist * MistScale, float.IsNaN(MistHeightOverride) ? p.mistH : MistHeightOverride, 11, 0));
+            RenderSettings.fogDensity = p.fogDensity * Mathf.Lerp(1, MistScale, .6f); Shader.SetGlobalColor("_VS_MistC", Color.Lerp(p.fog, p.hor, .55f) * 1.08f); Shader.SetGlobalColor("_VS_WindowTint", p.windowTint);
             color.postExposure.Override(p.exposure); bloom.intensity.Override(p.bloom);
             DynamicGI.UpdateEnvironment(); probe.RenderProbe();
         }
